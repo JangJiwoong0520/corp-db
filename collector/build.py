@@ -31,7 +31,8 @@ HOLDER_VERSION = 2  # 최대주주 지분 계산 방식 버전
 COMPANY_VERSION = 2  # 기업개황에서 받는 항목 버전 (2: 홈페이지·IR·대표번호 추가)
 DOC_VERSION = 3  # 공모 원문에서 읽는 항목 버전 (1: 수요예측·보호예수·기관 확약·상장일, 2: 표 모양 두 가지·확약 표, 3: TE 칸·누적 유통표·구분 이름)
 LOCK_KEEP_DAYS = 3 * 365 + 60  # 상장한 공모 회사는 보호예수(최대 3년) 동안 남겨 둠
-LOCK_VERSION = 2  # 지난 공모 판정 규칙 버전 (2: 수요예측 낱말 없이도 IPO로 봄) — 바뀌면 "no" 판정을 한 번 다시 봄
+LOCK_VERSION = 3  # 지난 공모 판정 규칙 버전 — 올라가면 해당 판정만 한 번 다시 봄
+# (2: 수요예측 낱말 없이도 IPO → "no" 다시, 3: 비상장 때 공모 건너뛰기·상장일 오타 → "old" 다시)
 
 log_lines: list[str] = []
 
@@ -355,7 +356,8 @@ class Builder:
             # 다 지난 분기는 한 번만, 이번 분기(와 막 끝난 분기)는 매일 다시
             win[name] = "done" if (self.today - b).days > 7 else self.today.isoformat()
         def again(r: dict) -> bool:
-            return r.get("_st") in (None, "wait") or (r.get("_st") == "no" and r.get("_lv") != LOCK_VERSION)
+            st, lv = r.get("_st"), r.get("_lv") or 1
+            return st in (None, "wait") or (st == "no" and lv < 2) or (st == "old" and lv < 3)
 
         todo = [c for c in cand if c not in self.ipo and again(cos.get(c, {}))]
         todo.sort(key=lambda c: cand[c]["first"], reverse=True)  # 최근 공모부터
@@ -385,15 +387,21 @@ class Builder:
         if not results:  # 실적보고서 전이거나 철회 → 일주일 뒤 다시, 넉 달 지나면 그만
             rec["_st"] = "wait" if days_since(f"{first_reg[:4]}-{first_reg[4:6]}-{first_reg[6:8]}", self.today) < 120 else "no"
             return
-        res = results[0]
-        try:
-            text = self.d.document_text(res[2])
-        except DartError:
-            return
-        if not safe(P.is_ipo_results, text):
-            rec["_st"] = "no"  # 유상증자 등
-            return
-        lst = safe(P.results_listing_date, text)
+        # 첫 실적보고서가 유상증자면 공모 아님. 비상장 때 공모(상장일 '해당사항 없음')는 건너뛰고 다음 실적보고서로
+        lst = None
+        for i, res in enumerate(results[:4]):
+            try:
+                text = self.d.document_text(res[2])
+            except DartError:
+                return
+            if not safe(P.is_ipo_results, text):
+                if i == 0:
+                    rec["_st"] = "no"  # 유상증자 등
+                    return
+                continue
+            lst = safe(P.results_listing_date, text, res[0])
+            if lst:
+                break
         if not lst or days_since(lst, self.today) > LOCK_KEEP_DAYS:
             rec["_st"] = "old"
             return

@@ -62,7 +62,8 @@ class FakeDart:
             return [{"rcept_no": "20260101000001", "bd_fta": "5,000,000,000"}]
         if path == "list.json" and p.get("corp_code") in ("90000002", "90000003"):
             k = p["corp_code"][-1]
-            return [{"rcept_dt": "20250301", "report_nm": "증권신고서(지분증권)", "rcept_no": f"m{k}"},
+            pre = [{"rcept_dt": "20250305", "report_nm": "증권발행실적보고서", "rcept_no": "p2"}] if k == "2" else []
+            return [{"rcept_dt": "20250301", "report_nm": "증권신고서(지분증권)", "rcept_no": f"m{k}"}, *pre,
                     {"rcept_dt": "20250320", "report_nm": "증권발행실적보고서", "rcept_no": f"r{k}"}]
         if path == "list.json":
             return [{"rcept_dt": "20261101", "report_nm": "증권신고서(지분증권)", "rcept_no": "20261101000009"}]
@@ -71,6 +72,9 @@ class FakeDart:
     def document_text(self, rcept_no):
         self.tick()
         from fixtures_ipo import PROSPECTUS, RESULTS, RESULTS_PLAIN
+        if rcept_no == "p2":
+            from fixtures_ipo import PRE_IPO_RESULTS
+            return PRE_IPO_RESULTS  # 비상장 때 공모 → 건너뛰고 다음 실적보고서
         if rcept_no == "r2":
             return RESULTS_PLAIN  # 실제처럼 '수요예측' 낱말 없는 IPO 실적보고서
         if rcept_no == "z":
@@ -168,10 +172,13 @@ class BuildTest(unittest.TestCase):
         calls = b.d.calls
         b.backfill_lockups()
         self.assertLess(b.d.calls - calls, 10)
-        # 예전 규칙으로 'no'였던 회사는 한 번 다시 봄
+        # 예전 규칙으로 'no'·'old'였던 회사는 한 번 다시 봄
         cos["90000002"] = {"_st": "no", "_chk": "2026-12-01"}
         b.backfill_lockups()
         self.assertEqual(cos["90000002"]["_st"], "ipo")
+        cos["90000002"] = {"_st": "old", "_lv": 2}
+        b.backfill_lockups()
+        self.assertEqual((cos["90000002"]["_st"], cos["90000002"]["lst"]), ("ipo", "2025-03-27"))
         self.assertEqual(cos["90000003"]["_lv"], build.LOCK_VERSION)
 
     def test_holder_fix_for_old_records(self):

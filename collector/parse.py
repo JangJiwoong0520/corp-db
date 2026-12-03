@@ -554,12 +554,25 @@ def is_ipo_results(doc: str) -> bool:
     return ("매매개시일" in flat or "기업공개" in flat or "신규상장" in flat) and "구주주" not in flat
 
 
-def results_listing_date(doc: str) -> str | None:
-    """증권발행실적보고서 '상장일(매매개시일) 2026년 11월 18일' → 2026-11-18"""
-    m = re.search(r"(?:상장일\(?매매개시일\)?|매매개시일)[:：]?(20\d{2})년(\d{1,2})월(\d{1,2})일", _flat(doc))
+def results_listing_date(doc: str, ref: str | None = None) -> str | None:
+    """증권발행실적보고서 '상장일(매매개시일) 2026년 11월 18일' → 2026-11-18
+    ('싱장일(매매개시일)' 같은 오타도. 비상장 때 공모라 '해당사항 없습니다'면 None)
+    ref(실적보고서 접수일 YYYYMMDD)를 주면 연도 오타(전년도 그대로 등)를 접수일 근처로 바로잡음."""
+    m = re.search(r"매매개시일\)?[:：]?(20\d{2})년(\d{1,2})월(\d{1,2})일", _flat(doc))
     if not m:
         return None
     try:
-        return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+        d = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     except ValueError:
         return None
+    if ref:
+        r = dt.date(int(ref[:4]), int(ref[4:6]), int(ref[6:8]))
+        if not -30 <= (d - r).days <= 40:
+            for y in (r.year, r.year + 1):
+                try:
+                    d2 = d.replace(year=y)
+                except ValueError:
+                    continue
+                if -30 <= (d2 - r).days <= 40:
+                    return d2.isoformat()
+    return d.isoformat()

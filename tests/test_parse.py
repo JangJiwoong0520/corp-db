@@ -192,6 +192,11 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(P.results_listing_date(RESULTS_PLAIN), "2025-03-27")
         self.assertFalse(P.is_ipo_results(RIGHTS_RESULTS))
         self.assertFalse(P.is_ipo_results(PUBLIC_OFFER_RESULTS))
+        from fixtures_ipo import PRE_IPO_RESULTS
+        self.assertIsNone(P.results_listing_date(PRE_IPO_RESULTS))
+        self.assertEqual(P.results_listing_date("<p>3. 싱장일(매매개시일) 2024년 01월 26일(예정)</p>"), "2024-01-26")  # 원문 오타
+        self.assertEqual(P.results_listing_date("<p>3. 상장일(매매개시일) 2022년 10월 19일(예정)</p>", "20231013"), "2023-10-19")  # 연도 오타
+        self.assertEqual(P.results_listing_date("<p>3. 상장일(매매개시일) 2026년 01월 05일</p>", "20251229"), "2026-01-05")
         # 칸이 하나뿐인 줄이 섞인 표도 오류 없이
         odd = "<TABLE><TR><TD>유통가능 매각제한 안내</TD></TR><TR><TD>-</TD></TR></TABLE>"
         self.assertIsNone(P.lockup_table(odd))
