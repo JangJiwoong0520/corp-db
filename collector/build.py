@@ -63,7 +63,7 @@ def release_events(r: dict, lst: str | None) -> list[list] | None:
     """보호예수 해제 예정일 = 상장일 + 기간 → [[날짜, 구분, 기간, 주식수, 지분율], …]"""
     if not lst:
         return None
-    out = [[P.add_period(lst, c[2], c[3]), c[0], c[1], c[4], c[5]] for c in r.get("lk") or []]
+    out = [[P.add_period(lst, c[2], c[3]), c[0], c[1], c[4], c[5]] for c in P.tidy_lockup(r.get("lk")) or []]
     if not out:  # 표를 못 읽었으면 요약 문장(구분 없이 합계)
         out = [[P.add_period(lst, c[1], c[2]), "합계", c[0], c[3], c[4]] for c in (r.get("lkt") or [])[1:]]
     out += [[P.add_period(lst, c[1], c[2]), "기관투자자 확약", c[0], c[3], None] for c in r.get("inst") or []]
@@ -494,7 +494,7 @@ class Builder:
                 "pymd": r.get("pymd"), "price": r.get("price"), "total": r.get("total"), "lead": r.get("lead"),
                 "ceo": r.get("ceo"), "s": r.get("stock"), "spac": ("스팩" in (r.get("n") or "")) or ("기업인수목적" in (r.get("n") or "")),
                 "lst": lst, "hm": r.get("hm"), "ir": r.get("ir"), "tel": r.get("tel"), "rc": last[2], "reports": sorted(r.get("reports") or [], reverse=True)[:8],
-                "dem": r.get("dem"), "lk": r.get("lk"), "lkt": r.get("lkt"), "inst": r.get("inst"), "rel": release_events(r, lst),
+                "dem": r.get("dem"), "lk": P.tidy_lockup(r.get("lk")), "lkt": r.get("lkt"), "inst": r.get("inst"), "rel": release_events(r, lst),
             })
         ipo_rows.sort(key=lambda x: (x.get("sbd") or ["9999"])[0])
         save("ipo.json", ipo_rows)

@@ -391,13 +391,13 @@ def _cells(tr: str) -> list[str]:
 
 def _cat(raw: str) -> str | None:
     t = re.sub(r"\s+", "", raw)
-    if "공모주주" in t or "일반청약" in t:
+    if t.startswith("공모") or "일반청약" in t:  # 공모주주·공모주식(수): 기관 확약은 증권발행실적보고서에서 따로
         return None
     if "최대주주" in t:
         return "최대주주 등"
     if "벤처" in t:
         return "벤처금융(VC)"
-    if "상장주선인" in t:
+    if "상장주선인" in t or t.startswith("의무인수"):
         return "상장주선인(주관사)"
     if "우리사주" in t:
         return "우리사주조합"
@@ -530,3 +530,17 @@ def add_period(day: str, months: int, days: int) -> str:
     y, m = d.year + y, m + 1
     d2 = dt.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
     return (d2 + dt.timedelta(days=days)).isoformat()
+
+
+def tidy_lockup(lk: list[list] | None) -> list[list] | None:
+    """저장된 보호예수 줄에 구분 이름 규칙을 다시 적용 (원문을 다시 받지 않고)"""
+    out: dict[tuple, list] = {}
+    for cat, label, months, days, sh, pct, names in lk or []:
+        c = _cat(cat)
+        if not c:
+            continue
+        v = out.setdefault((c, label), [c, label, months, days, 0, 0.0, []])
+        v[4] += sh
+        v[5] = round(v[5] + (pct or 0), 2)
+        v[6] += [n for n in names if n not in v[6]][: 4 - len(v[6])]
+    return sorted(out.values(), key=lambda v: (v[2] * 31 + v[3], v[0])) or None

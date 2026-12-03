@@ -182,6 +182,9 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(P.inst_commit(te), [["15일", 0, 15, 10], ["6개월", 6, 0, 1000]])
         self.assertEqual(P._cat("5% 이상주요주주"), "5% 이상 주주")
         self.assertEqual(P._cat("1% 미만 소유 주주"), "1% 미만 주주")
+        self.assertIsNone(P._cat("공모주식수"))
+        self.assertEqual(P.tidy_lockup([["의무인수분", "3개월", 3, 0, 100, 0.1, ["가상증권"]], ["공모주식수", "1개월", 1, 0, 5, 0.0, []]]),
+                         [["상장주선인(주관사)", "3개월", 3, 0, 100, 0.1, ["가상증권"]]])
         # 칸이 하나뿐인 줄이 섞인 표도 오류 없이
         odd = "<TABLE><TR><TD>유통가능 매각제한 안내</TD></TR><TR><TD>-</TD></TR></TABLE>"
         self.assertIsNone(P.lockup_table(odd))
