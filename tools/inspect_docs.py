@@ -44,12 +44,14 @@ def docs(rcepts: list[str]) -> None:
                 (folder / (name + ".raw.xml")).write_text(s)
                 t = html_text(s)
                 (folder / (name + ".txt")).write_text(t)
-                flat = t.replace(" ", "")
-                with open(folder / "snippets.txt", "a") as f:
-                    for k in KEYS:
-                        for m in list(re.finditer(k, flat))[:25]:
-                            f.write(f"[{name}] {k}: {flat[max(0, m.start() - 80): m.end() + 160]}\n")
-            (folder / "files.txt").write_text("\n".join(listing))
+                flat = re.sub(r"\s+", " ", t)
+                print(f"\n##### {rc} / {name} ({len(data):,} bytes, 글자 {len(flat):,})")
+                for k in KEYS:
+                    hits = list(re.finditer(k, flat))
+                    print(f"--- [{k}] {len(hits)}건")
+                    for m in hits[:12]:
+                        print("  >", flat[max(0, m.start() - 150): m.end() + 350])
+            print("FILES", rc, listing)
 
 
 def lockups(crnos: list[str]) -> None:
@@ -72,7 +74,9 @@ def lockups(crnos: list[str]) -> None:
                 res["no_basDt"] = json.loads(fetch(base + op + "?" + q, tries=1))
             except (PortalError, ValueError) as e:
                 res["no_basDt"] = {"error": str(e)}
-            (OUT / f"{op}_{crno}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1))
+            print(f"\n##### API {op} crno={crno}")
+            for bas, v in res.items():
+                print(" ", bas, json.dumps(v, ensure_ascii=False)[:1500])
 
 
 if __name__ == "__main__":
