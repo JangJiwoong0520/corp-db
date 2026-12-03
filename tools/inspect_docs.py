@@ -48,7 +48,7 @@ def docs(rcepts: list[str]) -> None:
                 flat = re.sub(r"\s+", " ", t)
                 print(f"\n##### {rc} / {name} ({len(data):,} bytes, 글자 {len(flat):,})")
                 for k in KEYS:
-                    hits = list(re.finditer(k, flat))
+                    hits = list(re.finditer(re.escape(k), flat))
                     print(f"--- [{k}] {len(hits)}건")
                     for m in hits[: int(os.environ.get("MAXHITS", "12"))]:
                         print("  >", flat[max(0, m.start() - int(os.environ.get("BEFORE", "150"))): m.end() + int(os.environ.get("AFTER", "350"))])
