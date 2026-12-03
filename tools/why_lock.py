@@ -20,7 +20,7 @@ for code in [c for c in os.environ.get("CODES", "").split(",") if c]:
     res = d.get("list.json", corp_code=code, bgn_de=first, pblntf_ty="C", page_count=100)
     got = res.get("list") or []
     print(f"\n##### {cand.get('n')} {code} first={first} status={res.get('status')} total={res.get('total_count')} pages={res.get('total_page')}")
-    for r in sorted(got, key=lambda r: r["rcept_dt"]):
+    for r in sorted(got, key=lambda r: r["rcept_dt"])[:int(os.environ.get("MAXROWS", "40"))]:
         print("  ", r["rcept_dt"], r["report_nm"], r["rcept_no"])
     reps = sorted([r["rcept_dt"], r["report_nm"], r["rcept_no"]] for r in got)
     regs = [x for x in reps if P.is_equity_registration(x[1])]
@@ -32,9 +32,9 @@ for code in [c for c in os.environ.get("CODES", "").split(",") if c]:
     text = d.document_text(results[0][2])
     flat = P._flat(text)
     print("  -> 실적보고서", results[0], "글자", len(flat), "판정", P.is_ipo_results(text))
-    for k in ("매매개시일", "신규상장", "수요예측", "구주주", "상장일"):
+    for k in [k for k in os.environ.get("KEYS", "매매개시일,신규상장,수요예측,구주주,상장일").split(",") if k]:
         hits = list(re.finditer(re.escape(k), flat))
         print(f"   [{k}] {len(hits)}건")
-        for m in hits[:2]:
-            print("     >", flat[max(0, m.start() - 60): m.end() + 120])
+        for m in hits[: int(os.environ.get("MAXHITS", "2"))]:
+            print("     >", flat[max(0, m.start() - 60): m.end() + int(os.environ.get("AFTER", "120"))])
 print("DART 호출", d.calls)
