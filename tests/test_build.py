@@ -35,6 +35,10 @@ class FakeDart:
                      "report_nm": "분기보고서 (2026.09)" if i == 7 else "사업보고서 (2025.12)", "rcept_dt": "20261114", "rcept_no": f"2026111400{i:04d}"} for i in range(self.n)]
         if p.get("pblntf_ty") == "B":
             return [{"rcept_no": "20260101000001", "corp_code": "90000001", "rcept_dt": "20260101", "report_nm": "주요사항보고서(전환사채권발행결정)"}]
+        if p.get("pblntf_ty") == "C" and p.get("corp_cls") in ("Y", "K"):  # 지난 3년 상장사 증권신고서
+            return [{"corp_code": "90000002", "corp_name": "가상기업2", "rcept_dt": "20250301", "report_nm": "증권신고서(지분증권)"},
+                    {"corp_code": "90000003", "corp_name": "가상기업3", "rcept_dt": "20250401", "report_nm": "증권신고서(지분증권)"},
+                    {"corp_code": "90000004", "corp_name": "가상스팩", "rcept_dt": "20250401", "report_nm": "증권신고서(지분증권)"}] if p["corp_cls"] == "K" else []
         if p.get("pblntf_ty") == "C":
             return [
                 {"corp_code": "80000001", "corp_name": "가상공모", "rcept_dt": "20261101", "report_nm": "증권신고서(지분증권)"},
@@ -56,6 +60,10 @@ class FakeDart:
             return [{"ofcps": "대표이사", "birth_ym": "1960년 01월"}]
         if path == "cvbdIsDecsn.json":
             return [{"rcept_no": "20260101000001", "bd_fta": "5,000,000,000"}]
+        if path == "list.json" and p.get("corp_code") in ("90000002", "90000003"):
+            k = p["corp_code"][-1]
+            return [{"rcept_dt": "20250301", "report_nm": "증권신고서(지분증권)", "rcept_no": f"m{k}"},
+                    {"rcept_dt": "20250320", "report_nm": "증권발행실적보고서", "rcept_no": f"r{k}"}]
         if path == "list.json":
             return [{"rcept_dt": "20261101", "report_nm": "증권신고서(지분증권)", "rcept_no": "20261101000009"}]
         return []
@@ -63,8 +71,11 @@ class FakeDart:
     def document_text(self, rcept_no):
         self.tick()
         from fixtures_ipo import PROSPECTUS, RESULTS
-        if rcept_no == "z":
-            return RESULTS
+        if rcept_no in ("z", "r2"):
+            return RESULTS.replace("2026년 12월 3일", "2025년 3월 27일") if rcept_no == "r2" else RESULTS
+        if rcept_no == "r3":
+            from fixtures_ipo import RIGHTS_RESULTS
+            return RIGHTS_RESULTS
         return PROSPECTUS + "<td>상장예정일</td><td>2026년 12월 3일</td>"
 
     def get(self, path, **p):
@@ -133,6 +144,28 @@ class BuildTest(unittest.TestCase):
         self.assertIsNone(listed_ipo["dem"])  # 수요예측이 청약 뒤로 읽히면 버림
         self.assertEqual(ipo[0]["dem"], ["2026-11-10", "2026-11-16"])
         self.assertEqual(one["tel"], "02-000-0000")
+
+    def test_backfill_lockups(self):
+        b = build.Builder(FakeDart(n=10), None, TODAY)
+        for step in (b.universe, b.financials, b.scan_events, b.scan_ipo, b.details, b.backfill_lockups):
+            step()
+        cos = b.lock["cos"]
+        self.assertEqual(cos["90000002"]["_st"], "ipo")  # 수요예측·매매개시일 있는 실적보고서
+        self.assertEqual(cos["90000002"]["lst"], "2025-03-27")
+        self.assertEqual(cos["90000003"]["_st"], "no")  # 구주주 배정 = 유상증자
+        self.assertNotIn("90000004", b.lock["cand"])  # 스팩 제외
+        self.assertEqual(b.lock["win"]["2023Q4"], "done")
+        b.save_all()
+        b.outputs()
+        rows = build.load("lockups.json", [])
+        one = next(r for r in rows if r["c"] == "90000002")
+        self.assertEqual(one["src"], "past")
+        self.assertTrue(all(x[0] >= "2026-10-17" for x in one["rel"]))  # 한 달 전 이후만
+        self.assertIn(["2027-09-27", "최대주주 등", "2년 6개월", 100000, 1.0], one["rel"])
+        # 다시 돌려도 확인 끝난 회사는 다시 부르지 않음
+        calls = b.d.calls
+        b.backfill_lockups()
+        self.assertLess(b.d.calls - calls, 10)
 
     def test_holder_fix_for_old_records(self):
         b = build.Builder(FakeDart(n=1100), None, TODAY)

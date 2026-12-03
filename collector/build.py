@@ -59,6 +59,28 @@ def fiscal_year(today: dt.date) -> int:
     return today.year - 1 if today.month >= 4 else today.year - 2
 
 
+def safe(fn, *a):
+    """원문 모양이 특이해도 전체 수집은 멈추지 않게"""
+    try:
+        return fn(*a)
+    except Exception as e:  # noqa: BLE001
+        log(f"  원문 읽기 건너뜀({fn.__name__}: {type(e).__name__})")
+        return None
+
+
+def quarters(start: dt.date, end: dt.date) -> list[tuple[str, dt.date, dt.date]]:
+    """달력 분기 단위 (이름이 날마다 바뀌지 않게) → [("2026Q4", 시작, 끝), …]"""
+    out = []
+    y, q = start.year, (start.month - 1) // 3
+    while True:
+        a = dt.date(y, q * 3 + 1, 1)
+        if a > end:
+            return out
+        nxt = dt.date(y + (q == 3), (q + 1) % 4 * 3 + 1, 1)
+        out.append((f"{y}Q{q + 1}", a, min(nxt - dt.timedelta(days=1), end)))
+        y, q = (y + 1, 0) if q == 3 else (y, q + 1)
+
+
 def release_events(r: dict, lst: str | None) -> list[list] | None:
     """보호예수 해제 예정일 = 상장일 + 기간 → [[날짜, 구분, 기간, 주식수, 지분율], …]"""
     if not lst:
@@ -90,6 +112,7 @@ class Builder:
         self.cos: dict[str, dict] = load("companies.json", {})  # corp_code → 회사 기록(내부용 포함)
         self.events: dict[str, list] = load("events.json", {})  # rcept_no → [corp_code, 날짜, 유형]
         self.ipo: dict[str, dict] = load("ipo_state.json", {})
+        self.lock: dict = load("lockup_state.json", {})  # 지난 3년 공모 기업 보호예수 (cand: 후보, cos: 확인 결과, win: 조회한 분기)
         self.deadline: float | None = None
         self.mc: MarketCap | None = None
 
@@ -292,13 +315,6 @@ class Builder:
         src = f"{main[2] if main else ''}|{res[2] if res else ''}"
         if rec.get("_dsrc") == src and rec.get("_dv") == DOC_VERSION:
             return
-        def safe(fn, *a):  # 원문 모양이 특이해도 전체 수집은 멈추지 않게
-            try:
-                return fn(*a)
-            except Exception as e:  # noqa: BLE001
-                log(f"  원문 읽기 건너뜀({fn.__name__}: {type(e).__name__})")
-                return None
-
         try:
             if main:
                 doc = self.d.document_text(main[2])
@@ -316,6 +332,75 @@ class Builder:
         except DartError:
             return  # 다음 실행 때 다시
         rec["_dsrc"], rec["_dv"] = src, DOC_VERSION
+
+    # 6. 지난 3년 공모(IPO) 기업 보호예수 — 상장사 중 증권신고서(지분증권)를 낸 회사 → 증권발행실적보고서로 IPO 확인 → 투자설명서 표
+    def backfill_lockups(self) -> None:
+        cand = self.lock.setdefault("cand", {})
+        win = self.lock.setdefault("win", {})
+        cos = self.lock.setdefault("cos", {})
+        start = self.today - dt.timedelta(days=LOCK_KEEP_DAYS)
+        qs = quarters(start, self.today)
+        for name, a, b in qs:
+            if win.get(name) == "done":
+                continue
+            for wa, wb in windows(a, b):
+                for cls in ("Y", "K"):
+                    for r in self.d.search(wa, wb, pblntf_ty="C", pblntf_detail_ty="C001", corp_cls=cls):
+                        n = r.get("corp_name", "")
+                        if not P.is_equity_registration(r.get("report_nm", "")) or "스팩" in n or "기업인수목적" in n:
+                            continue
+                        c = cand.setdefault(r["corp_code"], {"n": n, "first": r["rcept_dt"]})
+                        c["first"] = min(c["first"], r["rcept_dt"])
+            # 다 지난 분기는 한 번만, 이번 분기(와 막 끝난 분기)는 매일 다시
+            win[name] = "done" if (self.today - b).days > 7 else self.today.isoformat()
+        todo = [c for c in cand if c not in self.ipo and cos.get(c, {}).get("_st") in (None, "wait")]
+        todo.sort(key=lambda c: cand[c]["first"], reverse=True)  # 최근 공모부터
+        done = 0
+        for code in todo:
+            rec = cos.setdefault(code, {})
+            if rec.get("_st") == "wait" and days_since(rec.get("_chk"), self.today) < 7:
+                continue
+            if self.deadline and time.time() > self.deadline:
+                raise TimeUp()
+            self.lock_one(code, cand[code], rec)
+            done += 1
+            if done % 20 == 0:
+                self.save_all()
+        ipo_n = sum(1 for r in cos.values() if r.get("_st") == "ipo")
+        log(f"- 지난 공모 기업 보호예수: 후보 {len(cand):,}곳 중 이번에 {done:,}곳 확인, 공모 기업 {ipo_n:,}곳")
+
+    def lock_one(self, code: str, cand: dict, rec: dict) -> None:
+        got = self.d.rows("list.json", corp_code=code, bgn_de=cand["first"], pblntf_ty="C", page_count=100)
+        reps = sorted([r["rcept_dt"], r["report_nm"], r["rcept_no"]] for r in got)
+        rec["_chk"] = self.today.isoformat()
+        regs = [x for x in reps if P.is_equity_registration(x[1])]
+        first_reg = regs[0][0] if regs else cand["first"]
+        results = [x for x in reps if "증권발행실적보고서" in x[1] and "합병" not in x[1] and x[0] >= first_reg]
+        if not results:  # 실적보고서 전이거나 철회 → 일주일 뒤 다시, 넉 달 지나면 그만
+            rec["_st"] = "wait" if days_since(f"{first_reg[:4]}-{first_reg[4:6]}-{first_reg[6:8]}", self.today) < 120 else "no"
+            return
+        res = results[0]
+        try:
+            text = self.d.document_text(res[2])
+        except DartError:
+            return
+        if not safe(P.is_ipo_results, text):
+            rec["_st"] = "no"  # 유상증자 등
+            return
+        lst = safe(P.results_listing_date, text)
+        if not lst or days_since(lst, self.today) > LOCK_KEEP_DAYS:
+            rec["_st"] = "old"
+            return
+        rec.update(_st="ipo", n=cand["n"], lst=lst, inst=safe(P.inst_commit, text), res=res[2])
+        mains = [x for x in reps if x[0] <= res[0] and (("투자설명서" in x[1] and "일괄" not in x[1]) or P.is_equity_registration(x[1]))]
+        if mains:
+            main = max(mains, key=lambda x: (x[0], x[2]))
+            try:
+                doc = self.d.document_text(main[2])
+            except DartError:
+                return
+            rec.update(lk=safe(P.lockup_table, doc), lkt=safe(P.lockup_timeline, doc), main=main[2])
+        rec["_dv"] = DOC_VERSION
 
     # 5. 회사별 상세
     def details(self) -> None:
@@ -456,6 +541,7 @@ class Builder:
         save("companies.json", self.cos)
         save("events.json", self.events)
         save("ipo_state.json", self.ipo)
+        save("lockup_state.json", self.lock)
 
     def outputs(self) -> None:
         y1 = (self.today - dt.timedelta(days=365)).strftime("%Y%m%d")
@@ -499,12 +585,35 @@ class Builder:
         ipo_rows.sort(key=lambda x: (x.get("sbd") or ["9999"])[0])
         save("ipo.json", ipo_rows)
 
+        # 보호예수 탭: 추적 중인 공모 기업 + 지난 3년 공모 기업, 해제 예정일이 한 달 전 이후인 것
+        since = (self.today - dt.timedelta(days=31)).isoformat()
+        lock_rows = []
+        sources = [(c, r, "ipo") for c, r in self.ipo.items() if r.get("listed")]
+        sources += [(c, r, "past") for c, r in self.lock.get("cos", {}).items() if r.get("_st") == "ipo" and c not in self.ipo]
+        for c, r, src in sources:
+            floor = P.listing_floor(r.get("sbd"), r.get("pymd"), r.get("first"))
+            lst = r.get("lst") if src == "past" or P.listing_ok(r.get("lst"), floor) else None
+            rel = [x for x in release_events(r, lst) or [] if x[0] >= since]
+            if not rel:
+                continue
+            co = self.cos.get(c, {})
+            lkt = r.get("lkt") or []
+            lock_rows.append({
+                "c": c, "n": co.get("n") or r.get("n"), "s": co.get("s") or r.get("stock"), "m": co.get("m"), "cap": co.get("cap"),
+                "ceo": co.get("ceo") or r.get("ceo"), "lst": lst, "rel": rel, "lk": P.tidy_lockup(r.get("lk")), "inst": r.get("inst"),
+                "d0": lkt[0] if lkt else None, "rc": r.get("main") or (r.get("_dsrc") or "").split("|")[0] or None, "src": src,
+            })
+        lock_rows.sort(key=lambda x: x["rel"][0][0])
+        save("lockups.json", lock_rows)
+
         total = len(self.active())
         done = sum(1 for c in self.active() if self.cos[c].get("_per") == self.fy)
         save("meta.json", {
             "updated": dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"),
             "cap_date": self.state.get("cap_date"), "cap_source": CAP_SOURCE,
             "fy": self.fy, "listed": total, "detail_done": done, "ipo": len(ipo_rows), "dart_calls": self.d.calls,
+            "lock_cos": len(lock_rows), "lock_cand": len(self.lock.get("cand", {})),
+            "lock_left": sum(1 for c in self.lock.get("cand", {}) if c not in self.ipo and self.lock.get("cos", {}).get(c, {}).get("_st") in (None, "wait")),
         })
 
 
@@ -520,7 +629,7 @@ def main() -> int:
     t0 = time.time()
     b.deadline = t0 + int(os.environ.get("MAX_MINUTES", "230")) * 60
     b.mc = MarketCap(gokr) if gokr else None
-    steps = [b.universe, b.market_caps, b.financials, b.scan_events, b.scan_ipo, b.details]
+    steps = [b.universe, b.market_caps, b.financials, b.scan_events, b.scan_ipo, b.details, b.backfill_lockups]
     for step in steps:
         try:
             step()

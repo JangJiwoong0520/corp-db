@@ -18,7 +18,7 @@
   const mk = (m) => (MARKET[m] ? `<span class="mk ${m}">${MARKET[m]}</span>` : "");
   const sub = (r) => [r.ind, has(r.age) ? `대표 ${r.age}세` : "", r.reg].filter(Boolean).map(esc).join(" · ");
 
-  let LISTED = [], IPO = [], META = {};
+  let LISTED = [], IPO = [], LOCK = [], META = {};
 
   // ── 라이트/다크 모드 (기본 라이트, 선택은 이 기기에 저장) ──
   function applyMode(mode) {
@@ -37,8 +37,7 @@
   // ── 탭 ──
   function showTab(name) {
     $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
-    $("#tab-listed").hidden = name !== "listed";
-    $("#tab-ipo").hidden = name !== "ipo";
+    $$("main > .tab").forEach((sec) => (sec.hidden = sec.id !== "tab-" + name));
     store.set("tab", name);
     if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
   }
@@ -438,19 +437,94 @@
       </div>`);
   }
 
+  // ── 보호예수 탭 ──
+  const LK = { q: "", days: 31, kinds: new Set(["최대주주", "VC", "주관사", "기관", "기타"]), pct: NaN };
+  const kindsOf = (cat, nm) => {
+    const k = new Set();
+    if (cat === "기관투자자 확약") k.add("기관");
+    if (/최대주주|특수관계/.test(cat)) k.add("최대주주");
+    if (/상장주선인/.test(cat)) k.add("주관사");
+    if (/벤처/.test(cat) || (nm || []).some((n) => VC_RE.test(n))) k.add("VC");
+    if (!k.size) k.add("기타");
+    return k;
+  };
+  function lockEvents() {
+    const t = keyOf(new Date());
+    const end = LK.days ? (() => { const d = new Date(); d.setDate(d.getDate() + LK.days); return keyOf(d); })() : "9999";
+    const q = LK.q.trim().toLowerCase();
+    const out = [];
+    LOCK.forEach((r) => {
+      const names = {}; (r.lk || []).forEach(([cat, per, , , , , nm]) => (names[cat + per] = nm || []));
+      r.rel.forEach(([d, cat, per, sh, pct]) => {
+        if (d < t || d > end) return;
+        const nm = names[cat + per] || [];
+        if (![...kindsOf(cat, nm)].some((k) => LK.kinds.has(k))) return;
+        if (!isNaN(LK.pct) && !(pct >= LK.pct)) return;
+        if (q && ![r.n, r.s, cat, ...nm].some((v) => String(v || "").toLowerCase().includes(q))) return;
+        out.push({ d, cat, per, sh, pct, nm, r });
+      });
+    });
+    return out.sort((a, b) => a.d.localeCompare(b.d) || a.r.n.localeCompare(b.r.n) || (b.sh || 0) - (a.sh || 0));
+  }
+  function renderLock() {
+    const t = keyOf(new Date());
+    const within = (n) => { const d = new Date(); d.setDate(d.getDate() + n); const e = keyOf(d); const cos = new Set(); let sh = 0;
+      LOCK.forEach((r) => r.rel.forEach(([dd, , , s]) => { if (dd >= t && dd <= e) { cos.add(r.c); sh += s || 0; } })); return [cos.size, sh]; };
+    $("#lock-kpis").innerHTML = [[14, "2주 안"], [31, "1개월 안"], [92, "3개월 안"], [366, "1년 안"]].map(([n, lab]) => { const [c, sh] = within(n);
+      return `<button class="kpi" data-days="${n}" aria-pressed="${LK.days === n}"><span class="t">${lab} 해제</span><b>${fmt(c)}<small>곳</small></b><span class="s">${shr(sh) || "–"}</span></button>`; }).join("");
+    $$("#lock-range button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.v === LK.days)));
+    $$("#lock-kinds button").forEach((b) => b.setAttribute("aria-pressed", String(LK.kinds.has(b.dataset.k))));
+    const evs = lockEvents();
+    const byDay = {}; evs.forEach((e) => (byDay[e.d] ||= []).push(e));
+    $("#lock-count").textContent = `${fmt(new Set(evs.map((e) => e.r.c)).size)}곳 · ${fmt(evs.length)}건 · ${shr(evs.reduce((a, e) => a + (e.sh || 0), 0)) || "0주"}`;
+    const ceosOf = (r) => String(r.ceo || "").split(/[,·\s]+/).filter((x) => x.length > 1);
+    $("#lock-list").innerHTML = Object.entries(byDay).map(([d, list]) => { const dd = dayOf(d);
+      return `<div class="lk-day"><div class="lk-date"><b>${md(d)}</b><small>${d.slice(0, 4)} · ${DOW[dd.getDay()]}</small><span>${fmt(new Set(list.map((e) => e.r.c)).size)}곳 · ${shr(list.reduce((a, e) => a + (e.sh || 0), 0))}</span></div><ul class="lk-rows">${list.map((e) => {
+        const ks = kindsOf(e.cat, e.nm);
+        const tags = (/최대주주/.test(e.cat) && e.nm.some((n) => ceosOf(e.r).includes(n)) ? '<span class="pill kind ceo">대표이사</span>' : "") + (ks.has("VC") && !/벤처/.test(e.cat) ? '<span class="pill kind vc">VC·투자조합</span>' : "");
+        return `<li data-c="${esc(e.r.c)}"><div class="lc"><span class="nm">${esc(e.r.n)}</span> ${mk(e.r.m)}<span class="sub">${esc(e.r.s || "")}${e.r.cap ? ` · 시총 ${won(e.r.cap)}` : ""}${e.r.lst ? ` · 상장 ${e.r.lst.slice(2).replace(/-/g, ".")}` : ""}</span></div>
+          <div class="lcat">${esc(e.cat)}${tags}${e.nm.length ? `<span class="sub">${esc(e.nm.join(", "))}</span>` : ""}</div><div class="lper">${esc(e.per)}</div>
+          <div class="lsh"><b>${shr(e.sh)}</b><span class="sub">${has(e.pct) ? fmt(e.pct, 2) + "%" : ""}</span></div></li>`; }).join("")}</ul></div>`; }).join("")
+      || '<p class="note">조건에 맞는 해제 예정이 없습니다</p>';
+    const left = META.lock_left ? ` 지난 공모 기업을 아직 확인하는 중입니다(남은 후보 ${fmt(META.lock_left)}곳, 매일 이어서 수집).` : "";
+    $("#lock-note").textContent = `최근 3년 공모(IPO) 기업의 투자설명서 「의무보유 기간」 표와 증권발행실적보고서 기관 확약 기준입니다. 유상증자·M&A 등으로 생긴 보호예수는 들어 있지 않습니다. 해제 예정일 = 상장일 + 의무보유 기간(계산값)이며 실제 해제는 공시로 확인하세요.${left}`;
+    $("#tab-n-lock").textContent = fmt(within(92)[0]);
+  }
+  $("#lock-kpis").addEventListener("click", (e) => { const b = e.target.closest("[data-days]"); if (b) { LK.days = +b.dataset.days; renderLock(); } });
+  $("#lock-range").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { LK.days = +b.dataset.v; renderLock(); } });
+  $("#lock-kinds").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (!b) return; const k = b.dataset.k; LK.kinds.has(k) ? LK.kinds.delete(k) : LK.kinds.add(k); renderLock(); });
+  $("#q-lock").addEventListener("input", (e) => { LK.q = e.target.value; renderLock(); });
+  $("#lock-pct").addEventListener("input", (e) => { LK.pct = parseFloat(e.target.value); renderLock(); });
+  $("#lock-list").addEventListener("click", (e) => { const c = e.target.closest("[data-c]")?.dataset.c; if (c) openLock(c); });
+  function openLock(c) {
+    const r = LOCK.find((x) => x.c === c); if (!r) return;
+    const co = LISTED.find((x) => x.c === c);
+    const links = [r.s ? `<a href="https://finance.naver.com/item/main.naver?code=${encodeURIComponent(r.s)}" target="_blank" rel="noopener">시세 보기 ↗</a>` : "",
+      r.rc ? `<a href="${dartLink(r.rc)}" target="_blank" rel="noopener">투자설명서 원문 ↗</a>` : ""].join("");
+    openSheet(`
+      <div class="sh-head"><p class="eyebrow">보호예수 · ${esc(MARKET[r.m] || "")} ${esc(r.s || "")}</p><h2>${esc(r.n)}</h2><div class="sub">상장 ${esc(r.lst || "")}${r.cap ? ` · 시총 ${won(r.cap)}` : ""}</div>
+        ${links ? `<div class="sh-links">${links}</div>` : ""}</div>
+      <div class="sh-body">
+        ${sec("01", "보호예수(의무보유) 해제 일정", lockupHtml(r))}
+        ${co ? `<p class="note"><button class="linkbtn" id="to-co" type="button">상장사 정보(재무·주주) 보기 →</button></p>` : ""}
+      </div>`);
+    if (co) $("#to-co").addEventListener("click", () => openCompany(c));
+  }
+
   // ── 불러오기 ──
-  Promise.all(["listed", "ipo", "meta"].map((n) => fetch(`data/${n}.json`, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : n === "meta" ? {} : []))))
-    .then(([l, i, m]) => {
+  Promise.all(["listed", "ipo", "meta", "lockups"].map((n) => fetch(`data/${n}.json`, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : n === "meta" ? {} : [])).catch(() => (n === "meta" ? {} : []))))
+    .then(([l, i, m, k]) => {
       LISTED = l; IPO = i; META = m;
+      LOCK = k.map((r) => ({ ...r, lkt: r.d0 ? [r.d0] : null }));
       $("#tab-n-listed").textContent = fmt(LISTED.length);
       $("#tab-n-ipo").textContent = fmt(IPO.filter((r) => !["상장", "철회"].includes(r.stage)).length);
       const prog = META.listed && META.detail_done < META.listed ? ` · 상세 수집 ${fmt(META.detail_done)}/${fmt(META.listed)}` : "";
       const capTxt = META.cap_date ? ` · 시총 ${date8(META.cap_date)} 종가` : "";
       $("#meta").textContent = META.updated ? `${META.updated} 갱신 · 재무 ${META.fy} 사업보고서 기준${capTxt}${prog}` : "아직 수집 전입니다";
       if (META.cap_date) $("#cap-src").textContent = `· 시총 ${date8(META.cap_date)} 종가 기준`;
-      syncChips(); renderListed(); renderIpo();
+      syncChips(); renderListed(); renderIpo(); renderLock();
       const t = (location.hash || "").slice(1) || store.get("tab") || "listed";
-      showTab(t === "ipo" ? "ipo" : "listed");
+      showTab(["ipo", "lock"].includes(t) ? t : "listed");
     })
     .catch(() => { $("#meta").textContent = "데이터를 불러오지 못했습니다"; });
 })();

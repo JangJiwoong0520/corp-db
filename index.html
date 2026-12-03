@@ -21,6 +21,7 @@
       <nav class="tabs" role="tablist" aria-label="보기 선택">
         <button role="tab" data-tab="listed" aria-selected="true">상장사 <span id="tab-n-listed"></span></button>
         <button role="tab" data-tab="ipo" aria-selected="false">공모 진행 <span id="tab-n-ipo"></span></button>
+        <button role="tab" data-tab="lock" aria-selected="false">보호예수 <span id="tab-n-lock"></span></button>
       </nav>
       </div>
     </div>
@@ -91,6 +92,31 @@
     <div class="table-card desk-only"><table id="t-ipo"><thead></thead><tbody></tbody></table></div>
     <div class="cards mobile-only" id="c-ipo"></div>
     <p class="note">예비심사 청구·승인 단계는 KRX KIND 이용조건 확인 후 추가 예정입니다. 상장한 공모 기업은 보호예수(최대 3년) 확인을 위해 계속 표시합니다 — 단계에서 「상장」을 끄면 숨겨집니다.</p>
+  </section>
+  <!-- ── 보호예수 ── -->
+  <section id="tab-lock" class="tab" hidden>
+    <h2 class="sec"><span>01</span>해제 예정 <small>카드를 누르면 그 기간으로 보기</small></h2>
+    <div class="kpis lock-kpis" id="lock-kpis"></div>
+
+    <h2 class="sec"><span>02</span>해제 일정 <small>상장일+기간 계산</small></h2>
+    <div class="toolbar">
+      <label class="search"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.96 12.05l4.25 4.24-1.42 1.42-4.24-4.25A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
+        <input id="q-lock" type="search" placeholder="회사명 · 종목코드 · 주주 이름"></label>
+      <div class="seg" id="lock-range" role="group" aria-label="기간">
+        <button data-v="14" aria-pressed="false">2주</button><button data-v="31" aria-pressed="true">1개월</button><button data-v="92" aria-pressed="false">3개월</button><button data-v="183" aria-pressed="false">6개월</button><button data-v="366" aria-pressed="false">1년</button><button data-v="0" aria-pressed="false">전체</button>
+      </div>
+    </div>
+    <div class="chips" id="lock-kinds">
+      <button data-k="최대주주" aria-pressed="true">최대주주 등</button>
+      <button data-k="VC" aria-pressed="true">VC·투자조합</button>
+      <button data-k="주관사" aria-pressed="true">상장주선인</button>
+      <button data-k="기관" aria-pressed="true">기관투자자 확약</button>
+      <button data-k="기타" aria-pressed="true">기타 주주</button>
+      <label class="num">지분율 ≥ <input id="lock-pct" type="number" inputmode="decimal" step="0.1" placeholder="%"></label>
+    </div>
+    <p class="count" id="lock-count"></p>
+    <div id="lock-list"></div>
+    <p class="note" id="lock-note"></p>
   </section>
 </main>
 

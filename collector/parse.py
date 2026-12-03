@@ -544,3 +544,20 @@ def tidy_lockup(lk: list[list] | None) -> list[list] | None:
         v[5] = round(v[5] + (pct or 0), 2)
         v[6] += [n for n in names if n not in v[6]][: 4 - len(v[6])]
     return sorted(out.values(), key=lambda v: (v[2] * 31 + v[3], v[0])) or None
+
+
+def is_ipo_results(doc: str) -> bool:
+    """증권발행실적보고서가 신규상장 공모(IPO)의 것인지: 매매개시일·수요예측이 있고 구주주 배정(유상증자)이 아님"""
+    flat = _flat(doc)
+    return ("매매개시일" in flat or "신규상장" in flat) and "수요예측" in flat and "구주주" not in flat
+
+
+def results_listing_date(doc: str) -> str | None:
+    """증권발행실적보고서 '상장일(매매개시일) 2026년 11월 18일' → 2026-11-18"""
+    m = re.search(r"(?:상장일\(?매매개시일\)?|매매개시일)[:：]?(20\d{2})년(\d{1,2})월(\d{1,2})일", _flat(doc))
+    if not m:
+        return None
+    try:
+        return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+    except ValueError:
+        return None

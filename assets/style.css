@@ -355,3 +355,28 @@ table.lk td .sub { margin-top: 2px; }
 .pill.kind { margin-left: 6px; font-size: 10.5px; padding: 2px 6px; vertical-align: 1px; }
 .pill.kind.vc { color: var(--mz); background: color-mix(in srgb, var(--mz) 12%, transparent); }
 .pill.kind.ceo { color: var(--ri); background: color-mix(in srgb, var(--ri) 12%, transparent); }
+
+/* ── 보호예수 탭 (2026-12-03) ── */
+.kpis.lock-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.lk-day { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 12px; overflow: hidden; }
+.lk-date { display: flex; align-items: baseline; gap: 8px; padding: 10px 14px; background: color-mix(in srgb, var(--unl) 8%, var(--panel)); border-bottom: 1px solid var(--line-2); }
+.lk-date b { font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.lk-date small { color: var(--muted); font-size: 12px; }
+.lk-date span { margin-left: auto; color: var(--unl); font-weight: 700; font-size: 12.5px; }
+.lk-rows { list-style: none; margin: 0; padding: 0; }
+.lk-rows li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) 84px 110px; gap: 12px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line-2); cursor: pointer; }
+.lk-rows li:last-child { border-bottom: 0; }
+.lk-rows li:hover { background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.lk-rows .nm { font-weight: 700; color: var(--ink); }
+.lk-rows .sub { display: block; font-size: 11.5px; color: var(--faint); margin-top: 2px; }
+.lk-rows .lper { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; }
+.lk-rows .lsh { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lk-rows .lsh b { color: var(--ink); }
+.linkbtn { border: 0; background: none; color: var(--accent); font-weight: 700; cursor: pointer; padding: 0; font: inherit; }
+@media (max-width: 760px) {
+  .kpis.lock-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lk-rows li { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "co sh" "cat per"; gap: 4px 10px; }
+  .lk-rows .lc { grid-area: co; } .lk-rows .lsh { grid-area: sh; } .lk-rows .lcat { grid-area: cat; font-size: 13px; } .lk-rows .lper { grid-area: per; align-self: start; }
+  #lock-range { width: 100%; } #lock-range button { flex: 1; padding: 7px 4px; }
+  .hero-right .tabs button { padding-left: 8px; padding-right: 8px; }
+}
