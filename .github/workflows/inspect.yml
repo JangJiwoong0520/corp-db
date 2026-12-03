@@ -1,0 +1,23 @@
+name: 보호예수 판정 점검 (1회용)
+
+on:
+  workflow_dispatch:
+    inputs:
+      codes:
+        description: "DART 고유번호(쉼표로 구분)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 판정 근거 출력
+        run: python3 -u tools/why_lock.py
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          CODES: ${{ inputs.codes }}
