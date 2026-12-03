@@ -18,7 +18,8 @@ from gokr import PortalError, fetch  # noqa: E402
 from parse import html_text  # noqa: E402
 
 OUT = Path("inspect")
-KEYS = ["수요예측", "상장예정", "매매개시", "상장일", "의무보유", "보호예수", "매각제한", "유통가능", "확약", "벤처"]
+KEYS = [k for k in os.environ.get("KEYS", "수요예측,상장예정,매매개시,상장일,의무보유,유통가능,확약,벤처").split(",") if k]
+MARKS = [k for k in os.environ.get("MARKS", "").split(",") if k]
 
 
 def docs(rcepts: list[str]) -> None:
@@ -49,8 +50,17 @@ def docs(rcepts: list[str]) -> None:
                 for k in KEYS:
                     hits = list(re.finditer(k, flat))
                     print(f"--- [{k}] {len(hits)}건")
-                    for m in hits[:12]:
-                        print("  >", flat[max(0, m.start() - 150): m.end() + 350])
+                    for m in hits[: int(os.environ.get("MAXHITS", "12"))]:
+                        print("  >", flat[max(0, m.start() - int(os.environ.get("BEFORE", "150"))): m.end() + int(os.environ.get("AFTER", "350"))])
+                for mark in MARKS:  # 표시 문구 뒤 첫 표를 칸 단위로
+                    for mm in list(re.finditer(re.escape(mark), s))[:2]:
+                        tb = re.search(r"(?is)<TABLE.*?</TABLE>", s[mm.end(): mm.end() + 400000])
+                        if not tb:
+                            continue
+                        print(f"--- TABLE after [{mark}]")
+                        for tr in re.findall(r"(?is)<TR.*?</TR>", tb.group(0))[:40]:
+                            cells = [re.sub(r"\s+", " ", html_text(c)).strip() for c in re.findall(r"(?is)<T[DH][^>]*>.*?</T[DH]>", tr)]
+                            print("   |", " | ".join(cells))
             print("FILES", rc, listing)
 
 

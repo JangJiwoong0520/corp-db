@@ -9,6 +9,12 @@ on:
       crnos:
         description: "법인등록번호(쉼표로 구분)"
         default: ""
+      keys:
+        description: "찾을 낱말(쉼표로 구분)"
+        default: ""
+      marks:
+        description: "이 문구 뒤 표를 출력(쉼표로 구분)"
+        default: ""
 
 permissions:
   contents: read
@@ -26,3 +32,8 @@ jobs:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           RCEPTS: ${{ inputs.rcepts }}
           CRNOS: ${{ inputs.crnos }}
+          KEYS: ${{ inputs.keys }}
+          MARKS: ${{ inputs.marks }}
+          MAXHITS: "6"
+          BEFORE: "60"
+          AFTER: "260"
