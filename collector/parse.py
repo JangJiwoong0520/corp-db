@@ -547,9 +547,11 @@ def tidy_lockup(lk: list[list] | None) -> list[list] | None:
 
 
 def is_ipo_results(doc: str) -> bool:
-    """증권발행실적보고서가 신규상장 공모(IPO)의 것인지: 매매개시일·수요예측이 있고 구주주 배정(유상증자)이 아님"""
+    """증권발행실적보고서가 신규상장 공모(IPO)의 것인지.
+    실제 공시 확인(2026-12-03): IPO는 '상장일(매매개시일)'·'기업공개'가 있고 '수요예측' 낱말은 없을 때도 많음.
+    상장사 유상증자는 '신주상장예정일'과 구주주 배정이 나옴."""
     flat = _flat(doc)
-    return ("매매개시일" in flat or "신규상장" in flat) and "수요예측" in flat and "구주주" not in flat
+    return ("매매개시일" in flat or "기업공개" in flat or "신규상장" in flat) and "구주주" not in flat
 
 
 def results_listing_date(doc: str) -> str | None:

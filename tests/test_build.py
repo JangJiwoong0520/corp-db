@@ -70,9 +70,11 @@ class FakeDart:
 
     def document_text(self, rcept_no):
         self.tick()
-        from fixtures_ipo import PROSPECTUS, RESULTS
-        if rcept_no in ("z", "r2"):
-            return RESULTS.replace("2026년 12월 3일", "2025년 3월 27일") if rcept_no == "r2" else RESULTS
+        from fixtures_ipo import PROSPECTUS, RESULTS, RESULTS_PLAIN
+        if rcept_no == "r2":
+            return RESULTS_PLAIN  # 실제처럼 '수요예측' 낱말 없는 IPO 실적보고서
+        if rcept_no == "z":
+            return RESULTS
         if rcept_no == "r3":
             from fixtures_ipo import RIGHTS_RESULTS
             return RIGHTS_RESULTS
@@ -150,7 +152,7 @@ class BuildTest(unittest.TestCase):
         for step in (b.universe, b.financials, b.scan_events, b.scan_ipo, b.details, b.backfill_lockups):
             step()
         cos = b.lock["cos"]
-        self.assertEqual(cos["90000002"]["_st"], "ipo")  # 수요예측·매매개시일 있는 실적보고서
+        self.assertEqual(cos["90000002"]["_st"], "ipo")  # 매매개시일·기업공개 있는 실적보고서
         self.assertEqual(cos["90000002"]["lst"], "2025-03-27")
         self.assertEqual(cos["90000003"]["_st"], "no")  # 구주주 배정 = 유상증자
         self.assertNotIn("90000004", b.lock["cand"])  # 스팩 제외
@@ -166,6 +168,11 @@ class BuildTest(unittest.TestCase):
         calls = b.d.calls
         b.backfill_lockups()
         self.assertLess(b.d.calls - calls, 10)
+        # 예전 규칙으로 'no'였던 회사는 한 번 다시 봄
+        cos["90000002"] = {"_st": "no", "_chk": "2026-12-01"}
+        b.backfill_lockups()
+        self.assertEqual(cos["90000002"]["_st"], "ipo")
+        self.assertEqual(cos["90000003"]["_lv"], build.LOCK_VERSION)
 
     def test_holder_fix_for_old_records(self):
         b = build.Builder(FakeDart(n=1100), None, TODAY)

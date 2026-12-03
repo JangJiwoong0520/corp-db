@@ -31,6 +31,7 @@ HOLDER_VERSION = 2  # 최대주주 지분 계산 방식 버전
 COMPANY_VERSION = 2  # 기업개황에서 받는 항목 버전 (2: 홈페이지·IR·대표번호 추가)
 DOC_VERSION = 3  # 공모 원문에서 읽는 항목 버전 (1: 수요예측·보호예수·기관 확약·상장일, 2: 표 모양 두 가지·확약 표, 3: TE 칸·누적 유통표·구분 이름)
 LOCK_KEEP_DAYS = 3 * 365 + 60  # 상장한 공모 회사는 보호예수(최대 3년) 동안 남겨 둠
+LOCK_VERSION = 2  # 지난 공모 판정 규칙 버전 (2: 수요예측 낱말 없이도 IPO로 봄) — 바뀌면 "no" 판정을 한 번 다시 봄
 
 log_lines: list[str] = []
 
@@ -353,7 +354,10 @@ class Builder:
                         c["first"] = min(c["first"], r["rcept_dt"])
             # 다 지난 분기는 한 번만, 이번 분기(와 막 끝난 분기)는 매일 다시
             win[name] = "done" if (self.today - b).days > 7 else self.today.isoformat()
-        todo = [c for c in cand if c not in self.ipo and cos.get(c, {}).get("_st") in (None, "wait")]
+        def again(r: dict) -> bool:
+            return r.get("_st") in (None, "wait") or (r.get("_st") == "no" and r.get("_lv") != LOCK_VERSION)
+
+        todo = [c for c in cand if c not in self.ipo and again(cos.get(c, {}))]
         todo.sort(key=lambda c: cand[c]["first"], reverse=True)  # 최근 공모부터
         done = 0
         for code in todo:
@@ -370,9 +374,11 @@ class Builder:
         log(f"- 지난 공모 기업 보호예수: 후보 {len(cand):,}곳 중 이번에 {done:,}곳 확인, 공모 기업 {ipo_n:,}곳")
 
     def lock_one(self, code: str, cand: dict, rec: dict) -> None:
-        got = self.d.rows("list.json", corp_code=code, bgn_de=cand["first"], pblntf_ty="C", page_count=100)
+        # 오래된 공시부터 100건 (채권 발행이 잦은 회사도 첫 실적보고서가 빠지지 않게)
+        got = self.d.rows("list.json", corp_code=code, bgn_de=cand["first"], pblntf_ty="C", sort="date", sort_mth="asc", page_count=100)
         reps = sorted([r["rcept_dt"], r["report_nm"], r["rcept_no"]] for r in got)
         rec["_chk"] = self.today.isoformat()
+        rec["_lv"] = LOCK_VERSION
         regs = [x for x in reps if P.is_equity_registration(x[1])]
         first_reg = regs[0][0] if regs else cand["first"]
         results = [x for x in reps if "증권발행실적보고서" in x[1] and "합병" not in x[1] and x[0] >= first_reg]

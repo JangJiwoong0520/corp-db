@@ -185,6 +185,13 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(P._cat("공모주식수"))
         self.assertEqual(P.tidy_lockup([["의무인수분", "3개월", 3, 0, 100, 0.1, ["가상증권"]], ["공모주식수", "1개월", 1, 0, 5, 0.0, []]]),
                          [["상장주선인(주관사)", "3개월", 3, 0, 100, 0.1, ["가상증권"]]])
+        # 지난 공모 판정: IPO 실적보고서(수요예측 낱말 없어도) vs 상장사 유상증자
+        from fixtures_ipo import PUBLIC_OFFER_RESULTS, RESULTS_PLAIN, RIGHTS_RESULTS
+        self.assertTrue(P.is_ipo_results(RESULTS))
+        self.assertTrue(P.is_ipo_results(RESULTS_PLAIN))
+        self.assertEqual(P.results_listing_date(RESULTS_PLAIN), "2025-03-27")
+        self.assertFalse(P.is_ipo_results(RIGHTS_RESULTS))
+        self.assertFalse(P.is_ipo_results(PUBLIC_OFFER_RESULTS))
         # 칸이 하나뿐인 줄이 섞인 표도 오류 없이
         odd = "<TABLE><TR><TD>유통가능 매각제한 안내</TD></TR><TR><TD>-</TD></TR></TABLE>"
         self.assertIsNone(P.lockup_table(odd))
