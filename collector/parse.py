@@ -406,19 +406,30 @@ def _cat(raw: str) -> str | None:
 
 def lockup_table(doc: str) -> list[list] | None:
     """투자설명서 '공모 후 지분율 및 의무보유(매각제한) 기간' 표 → [[구분, 기간, 개월, 일, 주식수, 지분율, [이름…]], …]
-    구분·기간별로 합친다. 표가 여러 번 실리면(정정 전·후) 마지막 것."""
+    구분·기간별로 합친다. 같은 낱말이 든 위험 안내 상자도 있으므로 뒤에서부터 읽히는 표를 쓴다(정정 전·후 중 본문)."""
     tables = [t for t in re.findall(r"(?is)<TABLE.*?</TABLE>", doc or "")
-              if ("유통가능" in html_text(t[:6000]) and ("매각제한" in html_text(t[:6000]) or "의무보유" in html_text(t[:6000])))]
-    if not tables:
+              if "유통가능" in t[:20000] and ("매각제한" in t[:20000] or "의무보유" in t[:20000])]
+    for t in reversed(tables):
+        res = _lockup_rows([r for r in (_cells(tr) for tr in re.findall(r"(?is)<TR.*?</TR>", t)) if len(r) >= 3])
+        if res:
+            return res
+    return None
+
+
+def _lockup_rows(rows: list[list[str]]) -> list[list] | None:
+    if not rows:
         return None
-    rows = [r for r in (_cells(tr) for tr in re.findall(r"(?is)<TR.*?</TR>", tables[-1])) if len(r) >= 3]
-    width = max((len(r) for r in rows), default=0)
+    width = max(len(r) for r in rows)
+    head = re.sub(r"\s+", "", "".join("".join(r) for r in rows[:4]))
+    i_lock = min((head.find(k) for k in ("매각제한물량", "매각제한주식", "의무보유물량", "의무보유주식") if head.find(k) >= 0), default=-1)
+    i_free = min((head.find(k) for k in ("유통가능물량", "유통가능주식") if head.find(k) >= 0), default=-1)
+    lock_first = 0 <= i_lock < i_free  # 매각제한 칸이 유통가능 칸보다 앞이면, 기간 앞 두 번째 (주식수, 지분율) 쌍이 매각제한
     out: dict[tuple, list] = {}
     cat = name = None
     for r in rows:
-        if not r or any(c in ("구분", "구 분") for c in r) or all(c in ("주식수", "지분율", "") for c in r):
+        if any(c in ("구분", "구 분") for c in r) or all(c in ("주식수", "지분율", "") for c in r):
             continue
-        if any(k in re.sub(r"\s", "", r[0]) for k in ("소계", "총계", "합계")) or (len(r) > 1 and re.sub(r"\s", "", r[1]) in ("소계", "합계")):
+        if any(k in re.sub(r"\s", "", r[0]) for k in ("소계", "총계", "합계")) or re.sub(r"\s", "", r[1]) in ("소계", "합계"):
             continue
         first_is_text = not re.fullmatch(r"[\d,.\-%\s]*", r[0] or "-")
         if first_is_text and len(r) == width:
@@ -428,19 +439,18 @@ def lockup_table(doc: str) -> list[list] | None:
         p_idx = next((i for i, c in enumerate(r) if i >= 2 and period(c) and ("상장" in c or re.fullmatch(r"[\d년개월일\s]+", c))), None)
         if p_idx is None or not cat:
             continue
-        sh = num(r[p_idx - 2])
-        pct = num((r[p_idx - 1] or "").replace("%", ""))
+        j = p_idx - 4 if lock_first and p_idx >= 4 else p_idx - 2
+        sh = num(r[j])
+        pct = num((r[j + 1] or "").replace("%", ""))
         if not sh:
             continue
         label, months, days = period(r[p_idx])
-        key = (cat, label)
-        v = out.setdefault(key, [cat, label, months, days, 0, 0.0, []])
+        v = out.setdefault((cat, label), [cat, label, months, days, 0, 0.0, []])
         v[4] += int(sh)
         v[5] = round(v[5] + (pct or 0), 2)
         if name and name not in v[6] and len(v[6]) < 4:
             v[6].append(name)
-    res = sorted(out.values(), key=lambda v: (v[2] * 31 + v[3], v[0]))
-    return res or None
+    return sorted(out.values(), key=lambda v: (v[2] * 31 + v[3], v[0])) or None
 
 
 def lockup_timeline(doc: str) -> list[list] | None:
@@ -460,15 +470,29 @@ def lockup_timeline(doc: str) -> list[list] | None:
 
 
 def inst_commit(doc: str) -> list[list] | None:
-    """증권발행실적보고서 '의무보유를 확약한 기관투자자의 배정물량은 총 N주(6개월 확약 a주, …)' → [[기간, 개월, 일, 주식수], …]"""
-    m = re.search(r"의무보유를확약한기관투자자의배정물량은총([\d,]+)주\(([^)]*)\)", _flat(doc))
-    if not m:
-        return None
+    """증권발행실적보고서 기관투자자 의무보유 확약 → [[기간, 개월, 일, 주식수], …]
+    ① '확약 기간별 배정현황' 표(줄: '6개월 (확약) | … | 합계수량 | 비중')  ② 없으면 '…배정물량은 총 N주(6개월 확약 a주, …)' 문장"""
     out = []
-    for p, sh in re.findall(r"(\d+(?:개월|일))확약([\d,]+)주", m.group(2)):
-        pp = period(p)
-        if pp and num(sh):
-            out.append([pp[0], pp[1], pp[2], int(num(sh))])
+    for t in re.findall(r"(?is)<TABLE.*?</TABLE>", doc or ""):
+        if "확약" not in html_text(t[:3000]) and "미확약" not in html_text(t):
+            continue
+        rows = [_cells(tr) for tr in re.findall(r"(?is)<TR.*?</TR>", t)]
+        if not any(r and re.sub(r"\s", "", r[0]) == "미확약" for r in rows):
+            continue
+        for r in rows:
+            m = re.fullmatch(r"(\d+(?:개월|일))(?:확약)?", re.sub(r"\s", "", r[0]) if r else "")
+            nums = [c for c in r[1:] if re.fullmatch(r"[\d,]+", c or "")]
+            if m and nums and num(nums[-1]):
+                pp = period(m.group(1))
+                out.append([pp[0], pp[1], pp[2], int(num(nums[-1]))])
+        if out:
+            break
+    if not out:
+        m = re.search(r"의무보유를확약한기관투자자의배정물량은총([\d,]+)주\(([^)]*)\)", _flat(doc))
+        for p, sh in re.findall(r"(\d+(?:개월|일))확약([\d,]+)주", m.group(2)) if m else []:
+            pp = period(p)
+            if pp and num(sh):
+                out.append([pp[0], pp[1], pp[2], int(num(sh))])
     return sorted(out, key=lambda v: (v[1] * 31 + v[2])) or None
 
 

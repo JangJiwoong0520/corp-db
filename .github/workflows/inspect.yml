@@ -34,6 +34,7 @@ jobs:
           CRNOS: ${{ inputs.crnos }}
           KEYS: ${{ inputs.keys }}
           MARKS: ${{ inputs.marks }}
+          PARSE_ONLY: "1"
           MAXHITS: "6"
           BEFORE: "60"
           AFTER: "260"

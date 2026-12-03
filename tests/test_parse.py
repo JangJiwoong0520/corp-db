@@ -169,6 +169,11 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(P.add_period("2026-11-30", 3, 0), "2027-02-28")
         self.assertEqual(P.period("상장일로부터 2년6개월"), ("2년 6개월", 30, 0))
         self.assertIsNone(P.period("2026년 11월"))
+        from fixtures_ipo import LOCKUP_TABLE_B, RESULTS_TABLE
+        lb = P.lockup_table(LOCKUP_TABLE_B)
+        self.assertEqual(lb[0][:6], ["벤처금융(VC)", "1개월", 1, 0, 500000, 2.8])
+        self.assertEqual(lb[1][:6], ["최대주주 등", "2년 6개월", 30, 0, 8000000, 45.0])
+        self.assertEqual(P.inst_commit(RESULTS_TABLE), [["3개월", 3, 0, 15824], ["6개월", 6, 0, 597478]])
         # 칸이 하나뿐인 줄이 섞인 표도 오류 없이
         odd = "<TABLE><TR><TD>유통가능 매각제한 안내</TD></TR><TR><TD>-</TD></TR></TABLE>"
         self.assertIsNone(P.lockup_table(odd))

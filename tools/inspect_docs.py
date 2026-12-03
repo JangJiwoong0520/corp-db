@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "collector"))
 from dart import Dart  # noqa: E402
 from gokr import PortalError, fetch  # noqa: E402
+import parse as P  # noqa: E402
 from parse import html_text  # noqa: E402
 
 OUT = Path("inspect")
@@ -24,6 +25,17 @@ MARKS = [k for k in os.environ.get("MARKS", "").split(",") if k]
 
 def docs(rcepts: list[str]) -> None:
     d = Dart(os.environ["DART_API_KEY"], 100)
+    if os.environ.get("PARSE_ONLY"):
+        for rc in rcepts:
+            t = d.document_text(rc)
+            print(f"\n##### PARSE {rc}")
+            for fn in (P.demand_dates, P.lockup_table, P.lockup_timeline, P.inst_commit):
+                try:
+                    print(" ", fn.__name__, fn(t))
+                except Exception as e:  # noqa: BLE001
+                    print(" ", fn.__name__, "ERROR", type(e).__name__, e)
+            print("  listing_date", P.listing_date(t, None))
+        return
     for rc in rcepts:
         raw = d._raw("document.xml", {"rcept_no": rc})
         folder = OUT / rc
