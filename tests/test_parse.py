@@ -169,6 +169,9 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(P.add_period("2026-11-30", 3, 0), "2027-02-28")
         self.assertEqual(P.period("상장일로부터 2년6개월"), ("2년 6개월", 30, 0))
         self.assertIsNone(P.period("2026년 11월"))
+        # 칸이 하나뿐인 줄이 섞인 표도 오류 없이
+        odd = "<TABLE><TR><TD>유통가능 매각제한 안내</TD></TR><TR><TD>-</TD></TR></TABLE>"
+        self.assertIsNone(P.lockup_table(odd))
 
     def test_region(self):
         self.assertEqual(P.region("서울특별시 가상구 가상로 1"), "서울")

@@ -292,20 +292,27 @@ class Builder:
         src = f"{main[2] if main else ''}|{res[2] if res else ''}"
         if rec.get("_dsrc") == src and rec.get("_dv") == DOC_VERSION:
             return
+        def safe(fn, *a):  # 원문 모양이 특이해도 전체 수집은 멈추지 않게
+            try:
+                return fn(*a)
+            except Exception as e:  # noqa: BLE001
+                log(f"  원문 읽기 건너뜀({fn.__name__}: {type(e).__name__})")
+                return None
+
         try:
             if main:
                 doc = self.d.document_text(main[2])
-                dem = P.demand_dates(doc)
+                dem = safe(P.demand_dates, doc)
                 if dem and (not rec.get("sbd") or dem[1] <= rec["sbd"][0]):
                     rec["dem"] = dem
-                rec["lk"] = P.lockup_table(doc) or rec.get("lk")
-                rec["lkt"] = P.lockup_timeline(doc) or rec.get("lkt")
+                rec["lk"] = safe(P.lockup_table, doc) or rec.get("lk")
+                rec["lkt"] = safe(P.lockup_timeline, doc) or rec.get("lkt")
                 if not res:
-                    rec["lst"] = P.listing_date(doc, floor) or rec.get("lst")
+                    rec["lst"] = safe(P.listing_date, doc, floor) or rec.get("lst")
             if res:
                 doc = self.d.document_text(res[2])
-                rec["lst"] = P.listing_date(doc, floor) or rec.get("lst")
-                rec["inst"] = P.inst_commit(doc) or rec.get("inst")
+                rec["lst"] = safe(P.listing_date, doc, floor) or rec.get("lst")
+                rec["inst"] = safe(P.inst_commit, doc) or rec.get("inst")
         except DartError:
             return  # 다음 실행 때 다시
         rec["_dsrc"], rec["_dv"] = src, DOC_VERSION

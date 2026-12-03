@@ -411,7 +411,7 @@ def lockup_table(doc: str) -> list[list] | None:
               if ("유통가능" in html_text(t[:6000]) and ("매각제한" in html_text(t[:6000]) or "의무보유" in html_text(t[:6000])))]
     if not tables:
         return None
-    rows = [_cells(tr) for tr in re.findall(r"(?is)<TR.*?</TR>", tables[-1])]
+    rows = [r for r in (_cells(tr) for tr in re.findall(r"(?is)<TR.*?</TR>", tables[-1])) if len(r) >= 3]
     width = max((len(r) for r in rows), default=0)
     out: dict[tuple, list] = {}
     cat = name = None
