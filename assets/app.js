@@ -248,7 +248,16 @@
   const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const dayOf = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
   const DOW = ["일", "월", "화", "수", "목", "금", "토"];
-  const EVL = { sub: "청약", pay: "납입", lst: "상장" };
+  const EVL = { dem: "수요예측", sub: "청약", pay: "납입", lst: "상장", unl: "보호예수 해제" };
+  // 주식수 → "88.0만주" / "6,000주"
+  const shr = (v) => (!has(v) ? "" : v >= 10000 ? `${fmt(v / 10000, 1)}만주` : `${fmt(v)}주`);
+  // 보호예수 해제 예정일별 합계 → [[날짜, 주식수, 구분들]]
+  const unlockDays = (r) => {
+    const by = {};
+    (r.rel || []).forEach(([d, cat, , sh]) => { const x = (by[d] ||= [d, 0, []]); x[1] += sh || 0; if (!x[2].includes(cat)) x[2].push(cat); });
+    return Object.values(by).sort((a, b) => a[0].localeCompare(b[0]));
+  };
+  const nextUnlock = (r) => { const t = keyOf(new Date()); return unlockDays(r).find((x) => x[0] >= t); };
   const md = (k) => (k ? `${k.slice(5, 7)}.${k.slice(8, 10)}` : "");
   // "12.07~08" (같은 달) / "11.30~12.01"
   const rng = (a) => { if (!a || !a.length) return ""; const s = a[0], e = a[a.length - 1]; return s === e ? md(s) : `${md(s)}~${s.slice(0, 7) === e.slice(0, 7) ? e.slice(8, 10) : md(e)}`; };
@@ -282,7 +291,7 @@
   }
   function stepper(r, big) {
     const [cur, pend] = stepPos(r), off = r.stage === "철회";
-    const dates = [md(date8(r.first)), "", rng(r.sbd), md(r.pymd), md(r.lst)];
+    const dates = [md(date8(r.first)), rng(r.dem), rng(r.sbd), md(r.pymd), md(r.lst)];
     const li = STEPS.map((s, i) => {
       const st = off ? "" : i < cur || (i === cur && r.stage === "상장") ? "done" : i === cur ? (pend ? "next" : "cur") : "";
       return `<li class="${st}"><i></i><span>${s}</span>${big ? `<small>${dates[i] || "&nbsp;"}</small>` : ""}</li>`;
@@ -303,9 +312,11 @@
     const evs = [];
     rows.forEach((r) => {
       const s = r.sbd || [];
+      if (r.dem) evs.push([r.dem[0], r.dem[1], "dem", r]);
       if (s.length) evs.push([s[0], s[s.length - 1], "sub", r]);
       if (r.pymd) evs.push([r.pymd, r.pymd, "pay", r]);
       if (r.lst) evs.push([r.lst, r.lst, "lst", r]);
+      unlockDays(r).forEach(([d, sh, cats]) => evs.push([d, d, "unl", r, `${shr(sh)} · ${cats.join(", ")}`]));
     });
     return evs;
   }
@@ -321,21 +332,22 @@
     const today = keyOf(new Date());
     const until = (() => { const d = new Date(); d.setDate(d.getDate() + 14); return keyOf(d); })();
     const up = evs.filter(([a, b]) => b >= today && a <= until).sort((x, y) => (x[0] < today ? today : x[0]).localeCompare(y[0] < today ? today : y[0]));
-    $("#upcoming").innerHTML = up.map(([a, b, t, r]) => { const d = dayOf(a);
+    $("#upcoming").innerHTML = up.map(([a, b, t, r, note]) => { const d = dayOf(a);
       const ongoing = a < today ? " ing" : "";
-      return `<li data-c="${esc(r.c)}" class="${ongoing}"><span class="d">${a === b ? md(a) : rng([a, b])}<small>${DOW[d.getDay()]}${a === b ? "" : "~" + DOW[dayOf(b).getDay()]}</small></span><span class="tagx ${t}">${EVL[t]}${ongoing ? " 중" : ""}</span><span class="n">${esc(r.n)}${r.spac ? ' <span class="mk">스팩</span>' : ""}</span><span class="x">${r.price ? fmt(r.price) + "원" : ""}${r.total ? " · " + won(r.total) : ""}</span></li>`; }).join("")
-      || '<li><span class="empty">앞으로 14일 안에 청약·납입·상장 일정이 없습니다</span></li>';
+      return `<li data-c="${esc(r.c)}" class="${ongoing}"><span class="d">${a === b ? md(a) : rng([a, b])}<small>${DOW[d.getDay()]}${a === b ? "" : "~" + DOW[dayOf(b).getDay()]}</small></span><span class="tagx ${t}">${EVL[t]}${ongoing ? " 중" : ""}</span><span class="n">${esc(r.n)}${r.spac ? ' <span class="mk">스팩</span>' : ""}</span><span class="x">${t === "unl" ? esc(note) : `${r.price ? fmt(r.price) + "원" : ""}${r.total ? " · " + won(r.total) : ""}`}</span></li>`; }).join("")
+      || '<li><span class="empty">앞으로 14일 안에 수요예측·청약·납입·상장·보호예수 해제 일정이 없습니다</span></li>';
 
     renderCal(evs);
     const tr = (r) => `<tr data-c="${esc(r.c)}"><td class="l co"><span class="nm">${esc(r.n)}${r.spac ? ' <span class="mk">스팩</span>' : ""}</span><span class="sub">${esc((r.lead || []).join(", ")) || "&nbsp;"}</span></td>
-      <td class="l stc"><span class="stage s-${esc(r.stage)}">${esc(r.stage)}</span>${stepper(r)}</td><td>${md(date8(r.first)) || DASH}</td><td class="nw">${rng(r.sbd) || DASH}</td>
-      <td>${md(r.pymd) || DASH}</td><td class="lstc">${md(r.lst) || DASH}</td><td>${num(r.price)}</td><td>${has(r.total) ? won(r.total) : DASH}</td></tr>`;
-    $("#t-ipo thead").innerHTML = "<tr><th class='l'>회사 <span class='u'>주관사</span></th><th class='l'>진행 단계</th><th>신고서 제출</th><th>청약일</th><th>납입일</th><th>상장 예정일</th><th>공모가<span class='u'>원</span></th><th>공모 규모</th></tr>";
+      <td class="l stc"><span class="stage s-${esc(r.stage)}">${esc(r.stage)}</span>${stepper(r)}</td><td class="nw">${rng(r.dem) || DASH}</td><td class="nw">${rng(r.sbd) || DASH}</td>
+      <td class="lstc">${md(r.lst) || DASH}</td><td class="nw">${(() => { const u = nextUnlock(r); return u ? `${md(u[0])}<span class="sub">${shr(u[1])}</span>` : DASH; })()}</td><td>${num(r.price)}</td><td>${has(r.total) ? won(r.total) : DASH}</td></tr>`;
+    $("#t-ipo thead").innerHTML = "<tr><th class='l'>회사 <span class='u'>주관사</span></th><th class='l'>진행 단계</th><th>수요예측</th><th>청약일</th><th>상장일</th><th>다음 보호예수 해제</th><th>공모가<span class='u'>원</span></th><th>공모 규모</th></tr>";
     const none = ipoQ.trim() ? "검색 결과가 없습니다" : "선택한 단계의 회사가 없습니다";
     $("#t-ipo tbody").innerHTML = rows.map(tr).join("") || `<tr><td class="l" colspan="8">${none}</td></tr>`;
     $("#c-ipo").innerHTML = rows.map((r) => `<button class="card" data-c="${esc(r.c)}"><div class="top"><div><div class="nm">${esc(r.n)}${r.spac ? ' <span class="mk">스팩</span>' : ""}</div><div class="sub">${esc((r.lead || []).join(", "))}</div></div><span class="stage s-${esc(r.stage)}">${esc(r.stage)}</span></div>
       ${stepper(r)}
-      <div class="metrics">${[["청약", rng(r.sbd) || "–"], ["상장 예정", md(r.lst) || "–"], ["공모가", r.price ? fmt(r.price) : "–"], ["규모", has(r.total) ? won(r.total) : "–"]].map(([a, b]) => `<div class="metric"><span>${a}</span><b>${b}</b></div>`).join("")}</div></button>`).join("")
+      <div class="metrics ipo-m">${[["수요예측", rng(r.dem) || "–"], ["청약", rng(r.sbd) || "–"], ["상장", md(r.lst) || "–"], ["공모가", r.price ? fmt(r.price) : "–"]].map(([a, b]) => `<div class="metric"><span>${a}</span><b>${b}</b></div>`).join("")}</div>
+      ${(() => { const u = nextUnlock(r); return u ? `<div class="unl-line"><span class="tagx unl">보호예수 해제</span>${md(u[0])} · ${shr(u[1])} · ${esc(u[2].join(", "))}</div>` : ""; })()}</button>`).join("")
       || `<p class="note">${none}</p>`;
   }
 
@@ -346,16 +358,16 @@
     const start = new Date(y, m, 1); start.setDate(1 - start.getDay());
     const last = new Date(y, m + 1, 0); const end = new Date(last); end.setDate(last.getDate() + (6 - last.getDay()));
     const todayKey = keyOf(new Date());
-    const ORDER = { sub: 0, pay: 1, lst: 2 };
+    const ORDER = { dem: 0, sub: 1, pay: 2, lst: 3, unl: 4 };
     let h = `<div class="cal-dow">${DOW.map((d) => `<span>${d}</span>`).join("")}</div>`;
     for (const ws = new Date(start); ws <= end; ws.setDate(ws.getDate() + 7)) {
       const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(ws); d.setDate(ws.getDate() + i); return d; });
       const k0 = keyOf(days[0]), k6 = keyOf(days[6]);
       // 이번 주에 걸친 일정 조각
-      const segs = evs.filter(([a, b]) => a <= k6 && b >= k0).map(([a, b, t, r]) => {
+      const segs = evs.filter(([a, b]) => a <= k6 && b >= k0).map(([a, b, t, r, note]) => {
         const s = a < k0 ? 0 : days.findIndex((d) => keyOf(d) === a);
         const e = b > k6 ? 6 : days.findIndex((d) => keyOf(d) === b);
-        return { s, e, t, r, cl: a < k0, cr: b > k6 };
+        return { s, e, t, r, note, cl: a < k0, cr: b > k6 };
       }).filter((g) => g.s >= 0 && g.e >= g.s)
         .sort((p, q) => p.s - q.s || (q.e - q.s) - (p.e - p.s) || ORDER[p.t] - ORDER[q.t]);
       const lanes = [];
@@ -366,8 +378,8 @@
         h += `<div class="cell${out ? " out" : ""}${k === todayKey ? " today" : ""}${d.getDay() === 0 ? " sun" : ""}" style="grid-column:${i + 1}"><span class="d">${d.getDate()}</span></div>`;
       });
       segs.forEach((g) => {
-        const lab = g.t === "sub" ? esc(g.r.n) : `<span class="pre">${EVL[g.t]} · </span>${esc(g.r.n)}`;
-        h += `<button class="bar ${g.t}${g.cl ? " cl" : ""}${g.cr ? " cr" : ""}" data-c="${esc(g.r.c)}" style="grid-column:${g.s + 1} / ${g.e + 2};grid-row:${g.lane + 2}" title="${esc(g.r.n)} ${EVL[g.t]}">${lab}</button>`;
+        const lab = g.t === "sub" ? esc(g.r.n) : `<span class="pre">${g.t === "unl" ? "해제" : EVL[g.t]} · </span>${esc(g.r.n)}`;
+        h += `<button class="bar ${g.t}${g.cl ? " cl" : ""}${g.cr ? " cr" : ""}" data-c="${esc(g.r.c)}" style="grid-column:${g.s + 1} / ${g.e + 2};grid-row:${g.lane + 2}" title="${esc(g.r.n)} ${EVL[g.t]}${g.note ? " " + esc(g.note) : ""}">${lab}</button>`;
       });
       h += "</div>";
     }
@@ -381,6 +393,25 @@
   const ipoClick = (e) => { const c = e.target.closest("[data-c]")?.dataset.c; if (c) openIpo(c); };
   ["#t-ipo tbody", "#c-ipo", "#cal", "#upcoming"].forEach((s) => $(s).addEventListener("click", ipoClick));
 
+  // 보호예수 표: 상장일을 알면 해제 예정일, 모르면 '상장 후 기간'
+  function lockupHtml(r) {
+    const t = keyOf(new Date());
+    const names = {}; (r.lk || []).forEach(([cat, per, , , , , nm]) => (names[cat + per] = nm || []));
+    let rows;
+    if (r.rel) {
+      rows = r.rel.map(([d, cat, per, sh, pct]) => [d < t ? `<s>${md(d)}</s>` : `<b>${d.slice(2).replace(/-/g, ".")}</b>`, cat, per, sh, pct, names[cat + per], d < t]);
+    } else {
+      rows = (r.lk || []).map(([cat, per, , , sh, pct, nm]) => [`상장 후`, cat, per, sh, pct, nm, false])
+        .concat((r.inst || []).map(([per, , , sh]) => ["상장 후", "기관투자자 확약", per, sh, null, null, false]));
+      if (!rows.length) rows = (r.lkt || []).slice(1).map(([per, , , sh, pct]) => ["상장 후", "합계", per, sh, pct, null, false]);
+    }
+    if (!rows.length) return '<p class="note">투자설명서에서 의무보유 표를 찾지 못했습니다. 원문의 「공모 후 지분율 및 의무보유 기간」을 확인하세요.</p>';
+    const day0 = (r.lkt || [])[0];
+    return `<div class="panel lk-panel"><table class="lk"><thead><tr><th class="l">해제 예정일 <span class="u">기간</span></th><th class="l">구분</th><th>주식수 <span class="u">지분율</span></th></tr></thead><tbody>${rows.map(([d, cat, per, sh, pct, nm, past]) =>
+      `<tr class="${past ? "past" : ""}"><td class="l nw">${d}<span class="sub">${esc(per)}</span></td><td class="l">${esc(cat)}${nm && nm.length ? `<span class="sub">${esc(nm.join(", "))}</span>` : ""}</td><td class="nw">${shr(sh)}<span class="sub">${has(pct) ? fmt(pct, 2) + "%" : ""}</span></td></tr>`).join("")}</tbody></table></div>
+      <p class="note">${day0 ? `상장일 유통가능 물량 ${shr(day0[3])}(${fmt(day0[4], 2)}%) · ` : ""}해제 예정일 = 상장일 + 의무보유 기간(투자설명서·증권발행실적보고서 기준 계산). 지분율은 상장예정주식수 기준. 실제 해제일은 공시로 확인하세요.</p>`;
+  }
+
   function openIpo(c) {
     const r = IPO.find((x) => x.c === c); if (!r) return;
     const reps = (r.reports || []).map((x) => `<li><span class="when">${date8(x[0])}</span><span>${esc(x[1])}</span><a href="${dartLink(x[2])}" target="_blank" rel="noopener">원문 ↗</a></li>`).join("");
@@ -392,10 +423,11 @@
       <div class="sh-body">
         <div class="panel steps-panel">${stepper(r, true)}${r.stage === "철회" ? '<p class="note">이 공모는 철회되었습니다.</p>' : ""}</div>
         <div class="sh-kpis">${tile("공모가", r.price ? `${fmt(r.price)}원` : "", "모집(매출)가액")}${tile("공모 규모", won(r.total), "모집(매출)총액")}</div>
-        ${sec("01", "일정", kv([["단계", `<span class="stage s-${esc(r.stage)}">${esc(r.stage)}</span>`], ["신고서 제출", date8(r.first)], ["청약일", (r.sbd || []).join(" ~ ")], ["납입일", r.pymd || ""], ["상장 예정일", r.lst || "원문 확인"]]))}
-        <p class="note">상장 예정일은 투자설명서(없으면 증권신고서) 원문에서 자동으로 읽은 값입니다. 수요예측 일정·확정 공모가는 원문에서 확인하세요.</p>
-        ${sec("02", "회사 정보", kv([["대표", esc(r.ceo)], ["종목코드", esc(r.s)], ...contactKv(r)]))}
-        ${sec("03", "관련 공시", reps ? `<div class="panel"><ul class="timeline">${reps}</ul></div>` : '<p class="note">없음</p>')}
+        ${sec("01", "일정", kv([["단계", `<span class="stage s-${esc(r.stage)}">${esc(r.stage)}</span>`], ["신고서 제출", date8(r.first)], ["수요예측", r.dem ? (r.dem[0] === r.dem[1] ? r.dem[0] : r.dem.join(" ~ ")) : "원문 확인"], ["청약일", (r.sbd || []).join(" ~ ")], ["납입일", r.pymd || ""], ["상장일", r.lst || "미정 (증권발행실적보고서 제출 뒤 표시)"]]))}
+        <p class="note">수요예측 일시는 증권신고서·투자설명서, 상장일은 증권발행실적보고서 원문에서 읽은 값입니다. 상장일은 보통 납입 무렵 정해집니다.</p>
+        ${sec("02", "보호예수(의무보유) 해제 일정", lockupHtml(r))}
+        ${sec("03", "회사 정보", kv([["대표", esc(r.ceo)], ["종목코드", esc(r.s)], ...contactKv(r)]))}
+        ${sec("04", "관련 공시", reps ? `<div class="panel"><ul class="timeline">${reps}</ul></div>` : '<p class="note">없음</p>')}
       </div>`);
   }
 

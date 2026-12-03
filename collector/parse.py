@@ -341,3 +341,142 @@ def contacts(info: dict) -> dict:
     """DART 기업개황 → 홈페이지·IR 페이지·대표번호"""
     tel = (info.get("phn_no") or "").strip()
     return {"hm": _url(info.get("hm_url")), "ir": _url(info.get("ir_url")), "tel": tel if tel and tel != "-" else None}
+
+
+# ── 공모 원문: 수요예측 일시 · 보호예수(의무보유) · 기관 확약 ─────────────────────────
+def _flat(doc: str) -> str:
+    return re.sub(r"\s+", "", html_text(doc))
+
+
+def demand_dates(doc: str) -> list[str] | None:
+    """증권신고서·투자설명서의 '수요예측 일시 2026년 11월 26일(목) ~ 2026년 12월 02일(수)' → [시작, 끝]
+    정정 전·후가 함께 실리므로 마지막(본문) 것을 쓴다."""
+    pat = re.compile(r"수요예측(?:일시|기간|일정)[:：]?(20\d{2})년(\d{1,2})월(\d{1,2})일(?:\([^)]{1,3}\))?"
+                     r"(?:~(?:(20\d{2})년)?(?:(\d{1,2})월)?(\d{1,2})일)?")
+    found = None
+    for m in pat.finditer(_flat(doc)):
+        y, mo, d, y2, mo2, d2 = m.groups()
+        try:
+            s = dt.date(int(y), int(mo), int(d))
+            e = dt.date(int(y2 or y), int(mo2 or mo), int(d2)) if d2 else s
+        except ValueError:
+            continue
+        if e < s and not mo2:  # '11월 30일 ~ 2일' 처럼 달이 바뀐 경우
+            e = dt.date(e.year + (e.month == 12), e.month % 12 + 1, e.day)
+        if e >= s and (e - s).days <= 14:
+            found = [s.isoformat(), e.isoformat()]
+    return found
+
+
+PERIOD = re.compile(r"(?:(\d+)년)?\s*(?:(\d+)개월)?\s*(?:(\d+)일)?")
+
+
+def period(text: str) -> tuple[str, int, int] | None:
+    """'상장일로부터 2년6개월' / '상장 후 1개월' / '15일' → ('2년 6개월', 30개월, 0일)"""
+    t = re.sub(r"\s+", "", text or "")
+    if not t or re.search(r"20\d{2}년", t):
+        return None
+    t = re.sub(r"^(상장일로부터|상장일부터|상장후|상장일이후|상장일후)", "", t)
+    m = PERIOD.fullmatch(t) or PERIOD.match(t)
+    if not m or not any(m.groups()):
+        return None
+    y, mo, d = (int(x) if x else 0 for x in m.groups())
+    label = " ".join(x for x in (f"{y}년" if y else "", f"{mo}개월" if mo else "", f"{d}일" if d else "") if x)
+    return label, y * 12 + mo, d
+
+
+def _cells(tr: str) -> list[str]:
+    return [re.sub(r"\s+", " ", html_text(c)).strip() for c in re.findall(r"(?is)<T[DH][^>]*>.*?</T[DH]>", tr)]
+
+
+def _cat(raw: str) -> str | None:
+    t = re.sub(r"\s+", "", raw)
+    if "공모주주" in t or "일반청약" in t:
+        return None
+    if "최대주주" in t:
+        return "최대주주 등"
+    if "벤처" in t:
+        return "벤처금융(VC)"
+    if "상장주선인" in t:
+        return "상장주선인(주관사)"
+    if "우리사주" in t:
+        return "우리사주조합"
+    return re.sub(r"\s+", " ", raw).strip() or None
+
+
+def lockup_table(doc: str) -> list[list] | None:
+    """투자설명서 '공모 후 지분율 및 의무보유(매각제한) 기간' 표 → [[구분, 기간, 개월, 일, 주식수, 지분율, [이름…]], …]
+    구분·기간별로 합친다. 표가 여러 번 실리면(정정 전·후) 마지막 것."""
+    tables = [t for t in re.findall(r"(?is)<TABLE.*?</TABLE>", doc or "")
+              if ("유통가능" in html_text(t[:6000]) and ("매각제한" in html_text(t[:6000]) or "의무보유" in html_text(t[:6000])))]
+    if not tables:
+        return None
+    rows = [_cells(tr) for tr in re.findall(r"(?is)<TR.*?</TR>", tables[-1])]
+    width = max((len(r) for r in rows), default=0)
+    out: dict[tuple, list] = {}
+    cat = name = None
+    for r in rows:
+        if not r or any(c in ("구분", "구 분") for c in r) or all(c in ("주식수", "지분율", "") for c in r):
+            continue
+        if any(k in re.sub(r"\s", "", r[0]) for k in ("소계", "총계", "합계")) or (len(r) > 1 and re.sub(r"\s", "", r[1]) in ("소계", "합계")):
+            continue
+        first_is_text = not re.fullmatch(r"[\d,.\-%\s]*", r[0] or "-")
+        if first_is_text and len(r) == width:
+            cat, name = _cat(r[0]), r[1]
+        elif first_is_text:
+            name = r[0]
+        p_idx = next((i for i, c in enumerate(r) if i >= 2 and period(c) and ("상장" in c or re.fullmatch(r"[\d년개월일\s]+", c))), None)
+        if p_idx is None or not cat:
+            continue
+        sh = num(r[p_idx - 2])
+        pct = num((r[p_idx - 1] or "").replace("%", ""))
+        if not sh:
+            continue
+        label, months, days = period(r[p_idx])
+        key = (cat, label)
+        v = out.setdefault(key, [cat, label, months, days, 0, 0.0, []])
+        v[4] += int(sh)
+        v[5] = round(v[5] + (pct or 0), 2)
+        if name and name not in v[6] and len(v[6]) < 4:
+            v[6].append(name)
+    res = sorted(out.values(), key=lambda v: (v[2] * 31 + v[3], v[0]))
+    return res or None
+
+
+def lockup_timeline(doc: str) -> list[list] | None:
+    """'상장일 유통가능 물량은 X주(Y%), 상장 후 1개월 뒤 추가 유통가능 물량은 …' → [[기간, 개월, 일, 주식수, 지분율], …] (상장일 = 0)"""
+    flat = _flat(doc)
+    i = flat.rfind("상장일유통가능물량은")
+    if i < 0:
+        return None
+    seg = flat[i: i + 3000]
+    m0 = re.match(r"상장일유통가능물량은([\d,]+)주?\((?:상장일기준)?([\d.]+)%", seg)
+    out = [["상장일", 0, 0, int(num(m0.group(1)) or 0), num(m0.group(2))]] if m0 else []
+    for m in re.finditer(r"상장후((?:\d+년)?(?:\d+개월)?(?:\d+일)?)뒤추가유통가능물량은([\d,]+)주?\((?:상장일기준)?([\d.]+)%", seg):
+        p = period(m.group(1))
+        if p:
+            out.append([p[0], p[1], p[2], int(num(m.group(2)) or 0), num(m.group(3))])
+    return out or None
+
+
+def inst_commit(doc: str) -> list[list] | None:
+    """증권발행실적보고서 '의무보유를 확약한 기관투자자의 배정물량은 총 N주(6개월 확약 a주, …)' → [[기간, 개월, 일, 주식수], …]"""
+    m = re.search(r"의무보유를확약한기관투자자의배정물량은총([\d,]+)주\(([^)]*)\)", _flat(doc))
+    if not m:
+        return None
+    out = []
+    for p, sh in re.findall(r"(\d+(?:개월|일))확약([\d,]+)주", m.group(2)):
+        pp = period(p)
+        if pp and num(sh):
+            out.append([pp[0], pp[1], pp[2], int(num(sh))])
+    return sorted(out, key=lambda v: (v[1] * 31 + v[2])) or None
+
+
+def add_period(day: str, months: int, days: int) -> str:
+    """상장일 + 기간 (월 단위는 같은 날짜, 없는 날이면 그 달 마지막 날)"""
+    import calendar
+    d = dt.date.fromisoformat(day)
+    y, m = divmod(d.month - 1 + months, 12)
+    y, m = d.year + y, m + 1
+    d2 = dt.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+    return (d2 + dt.timedelta(days=days)).isoformat()

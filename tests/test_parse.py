@@ -150,6 +150,26 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(P.listing_floor(["2026-12-07", "2026-12-08"], "2026-12-10", "20261021"), "2026-12-10")
         self.assertEqual(P.listing_floor([], None, "20261021"), "2026-10-21")
 
+    def test_ipo_documents(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from fixtures_ipo import PROSPECTUS, RESULTS
+        self.assertEqual(P.demand_dates(PROSPECTUS), ["2026-11-10", "2026-11-16"])
+        self.assertEqual(P.demand_dates("<p>수요예측 일시 2026년 11월 30일(월) ~ 12월 2일(수)</p>"), ["2026-11-30", "2026-12-02"])
+        lk = P.lockup_table(PROSPECTUS)
+        self.assertEqual(lk[0], ["벤처금융(VC)", "1개월", 1, 0, 500000, 5.0, ["가상벤처투자조합 1호", "가상신기술조합"]])
+        self.assertIn(["상장주선인(주관사)", "3개월", 3, 0, 60000, 0.6, ["가상증권(주)"]], lk)
+        self.assertEqual(lk[-1][:6], ["최대주주 등", "3년", 36, 0, 4000000, 40.0])
+        self.assertFalse(any(r[0] in ("공모주주", "기타주주(개인)") for r in lk))  # 매각제한 없는 줄은 빠짐
+        tl = P.lockup_timeline(PROSPECTUS)
+        self.assertEqual(tl[0], ["상장일", 0, 0, 3100000, 31.0])
+        self.assertEqual(tl[2], ["3개월", 3, 0, 360000, 3.6])
+        self.assertEqual(tl[3][:3], ["2년 6개월", 30, 0])
+        self.assertEqual(P.inst_commit(RESULTS)[0], ["15일", 0, 15, 60000])
+        self.assertEqual(P.listing_date(RESULTS, "2026-11-25"), "2026-12-03")
+        self.assertEqual(P.add_period("2026-11-30", 3, 0), "2027-02-28")
+        self.assertEqual(P.period("상장일로부터 2년6개월"), ("2년 6개월", 30, 0))
+        self.assertIsNone(P.period("2026년 11월"))
+
     def test_region(self):
         self.assertEqual(P.region("서울특별시 가상구 가상로 1"), "서울")
         self.assertEqual(P.region("충청남도 가상시"), "충남")

@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "collector"))
 
 import build  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dart import BudgetExceeded  # noqa: E402
 
 TODAY = dt.date(2026, 11, 17)
@@ -61,7 +62,10 @@ class FakeDart:
 
     def document_text(self, rcept_no):
         self.tick()
-        return "<td>상장예정일</td><td>2026년 12월 3일</td>"
+        from fixtures_ipo import PROSPECTUS, RESULTS
+        if rcept_no == "z":
+            return RESULTS
+        return PROSPECTUS + "<td>상장예정일</td><td>2026년 12월 3일</td>"
 
     def get(self, path, **p):
         self.tick()
@@ -119,7 +123,15 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(ipo[0]["lead"], ["가상증권"])
         self.assertEqual((ipo[0]["hm"], ipo[0]["ir"], ipo[0]["tel"]), ("http://www.gasang.example", None, "02-000-0000"))
         self.assertNotIn("80000009", b.ipo)
-        self.assertEqual(next(r for r in ipo if r["c"] == "80000005")["stage"], "상장")
+        listed_ipo = next(r for r in ipo if r["c"] == "80000005")
+        self.assertEqual(listed_ipo["stage"], "상장")
+        # 증권발행실적보고서의 상장일 + 투자설명서 보호예수 표 → 해제 예정일
+        self.assertEqual(listed_ipo["lst"], "2026-12-03")
+        self.assertEqual(listed_ipo["rel"][0], ["2026-12-18", "기관투자자 확약", "15일", 60000, None])
+        self.assertIn(["2027-01-03", "벤처금융(VC)", "1개월", 500000, 5.0], listed_ipo["rel"])
+        self.assertIn(["2029-12-03", "최대주주 등", "3년", 4000000, 40.0], listed_ipo["rel"])
+        self.assertIsNone(listed_ipo["dem"])  # 수요예측이 청약 뒤로 읽히면 버림
+        self.assertEqual(ipo[0]["dem"], ["2026-11-10", "2026-11-16"])
         self.assertEqual(one["tel"], "02-000-0000")
 
     def test_holder_fix_for_old_records(self):

@@ -29,7 +29,8 @@ ANNUAL = "11011"
 MARKETS = {"Y": "코스피", "K": "코스닥", "N": "코넥스"}
 HOLDER_VERSION = 2  # 최대주주 지분 계산 방식 버전
 COMPANY_VERSION = 2  # 기업개황에서 받는 항목 버전 (2: 홈페이지·IR·대표번호 추가)
-LST_VERSION = 4  # 상장 예정일 읽는 방식 버전 (2: 청약·납입일 뒤 날짜만 인정, 3: 본문 먼저·일정표 형식, 4: 거래일·30일 안)
+DOC_VERSION = 1  # 공모 원문에서 읽는 항목 버전 (1: 수요예측 일시·보호예수·기관 확약·증권발행실적보고서 상장일)
+LOCK_KEEP_DAYS = 3 * 365 + 60  # 상장한 공모 회사는 보호예수(최대 3년) 동안 남겨 둠
 
 log_lines: list[str] = []
 
@@ -56,6 +57,17 @@ def save(name: str, obj) -> None:
 def fiscal_year(today: dt.date) -> int:
     """사업보고서가 대부분 나와 있는 최근 사업연도 (3월 말 제출)"""
     return today.year - 1 if today.month >= 4 else today.year - 2
+
+
+def release_events(r: dict, lst: str | None) -> list[list] | None:
+    """보호예수 해제 예정일 = 상장일 + 기간 → [[날짜, 구분, 기간, 주식수, 지분율], …]"""
+    if not lst:
+        return None
+    out = [[P.add_period(lst, c[2], c[3]), c[0], c[1], c[4], c[5]] for c in r.get("lk") or []]
+    if not out:  # 표를 못 읽었으면 요약 문장(구분 없이 합계)
+        out = [[P.add_period(lst, c[1], c[2]), "합계", c[0], c[3], c[4]] for c in (r.get("lkt") or [])[1:]]
+    out += [[P.add_period(lst, c[1], c[2]), "기관투자자 확약", c[0], c[3], None] for c in r.get("inst") or []]
+    return sorted(out) or None
 
 
 def days_since(iso: str | None, today: dt.date) -> int:
@@ -201,7 +213,7 @@ class Builder:
         for code, f in filers.items():
             rec = self.ipo.setdefault(code, {})
             rec.update(n=f["n"], first=f["first"])
-            if days_since(rec.get("_upd"), self.today) < 1 and rec.get("_lsrc") and rec.get("_lsv") == LST_VERSION:
+            if days_since(rec.get("_upd"), self.today) < 1:
                 continue
             reps = self.d.rows("list.json", corp_code=code, bgn_de=f["first"], pblntf_ty="C", page_count=100)
             rec["reports"] = [[r["rcept_dt"], r["report_nm"], r["rcept_no"]] for r in reps]
@@ -224,34 +236,21 @@ class Builder:
             rec["total"] = P.eok(k.get("slta"))
             leads = [u.get("actnmn", "").strip() for u in under if "대표" in (u.get("actsen") or "")]
             rec["lead"] = sorted(set(x for x in leads if x)) or sorted(set(u.get("actnmn", "").strip() for u in under if u.get("actnmn")))[:3]
-            # 상장 예정일: 최근 투자설명서(없으면 증권신고서) 원문에서, 그 공시가 바뀔 때만 다시 읽음
-            prosp = sorted((x for x in rec["reports"] if "투자설명서" in x[1] and "일괄" not in x[1]), key=lambda x: x[0], reverse=True)
-            regs = sorted((x for x in rec["reports"] if P.is_equity_registration(x[1])), key=lambda x: x[0], reverse=True)
-            docs = prosp[:1] + regs[:1]
-            src = ",".join(x[2] for x in docs)
-            floor = P.listing_floor(rec["sbd"], rec["pymd"], f["first"])
-            if rec.get("lst") and not P.listing_ok(rec["lst"], floor):
-                rec["lst"] = None  # 예전 방식으로 잘못 읽은 날짜
-            if docs and (rec.get("_lsrc") != src or rec.get("_lsv") != LST_VERSION):
-                for x in docs:  # 투자설명서 → 없거나 날짜가 없으면 증권신고서
-                    try:
-                        found = P.listing_date(self.d.document_text(x[2]), floor)
-                    except DartError:
-                        found = None
-                    if found:
-                        rec["lst"] = found
-                        break
-                rec["_lsrc"] = src
-                rec["_lsv"] = LST_VERSION
             rec["_upd"] = self.today.isoformat()
-        # 검색에서 빠진 진행 중 회사(상장하면 비상장 검색에서 빠짐) → 기업개황만 다시 확인해 상장 여부 반영
+        # 검색에서 빠진 진행 중 회사(상장하면 비상장 검색에서 빠짐) → 기업개황으로 상장 여부, 실적보고서 전이면 공시 목록도
         for code, rec in self.ipo.items():
-            if code in filers or rec.get("listed") or days_since(rec.get("_upd"), self.today) < 1:
+            reps = rec.get("reports") or []
+            has_res = any("증권발행실적보고서" in x[1] for x in reps)
+            if code in filers or days_since(rec.get("_upd"), self.today) < 1 or any("철회" in x[1] for x in reps):
                 continue
-            if any("철회" in x[1] for x in rec.get("reports") or []):
-                continue
+            if rec.get("listed") and has_res:
+                continue  # 상장·실적보고서까지 끝난 회사는 더 부르지 않음
             try:
                 info = self.d.get("company.json", corp_code=code)
+                if not has_res and rec.get("first"):
+                    got = self.d.rows("list.json", corp_code=code, bgn_de=rec["first"], pblntf_ty="C", page_count=100)
+                    if got:
+                        rec["reports"] = [[r["rcept_dt"], r["report_nm"], r["rcept_no"]] for r in got]
             except DartError:
                 continue
             rec["cls"] = info.get("corp_cls")
@@ -259,13 +258,57 @@ class Builder:
             rec["stock"] = info.get("stock_code") or rec.get("stock") or ""
             rec.update(P.contacts(info))
             rec["_upd"] = self.today.isoformat()
-        # 공모주가 아닌 기록(예전 기준으로 들어온 일괄신고서 등)과 철회·상장 뒤 60일 지난 건 정리
+        # 원문: 수요예측 일시·보호예수(의무보유)·기관 확약·상장일 — 해당 공시가 바뀔 때만 다시 읽음
+        for rec in self.ipo.values():
+            self.ipo_docs(rec)
+        # 공모주가 아닌 기록(예전 기준으로 들어온 일괄신고서 등) 정리. 상장한 회사는 보호예수 기간 동안, 철회 등은 60일 뒤 정리
         for code in list(self.ipo):
             r = self.ipo[code]
-            not_ipo = r.get("reports") is not None and not any(P.is_equity_registration(x[1]) for x in r["reports"])
-            if not_ipo or (code not in filers and (not r.get("sbd") or days_since(r.get("_upd"), self.today) > 60)):
+            reps = r.get("reports")
+            if reps is not None and not any(P.is_equity_registration(x[1]) for x in reps):
+                del self.ipo[code]
+                continue
+            if code in filers:
+                continue
+            withdrawn = any("철회" in x[1] for x in reps or [])
+            if r.get("listed") and not withdrawn:
+                base = r.get("lst") or r.get("pymd") or (f"{r['first'][:4]}-{r['first'][4:6]}-{r['first'][6:8]}" if r.get("first") else None)
+                if days_since(base, self.today) > LOCK_KEEP_DAYS:
+                    del self.ipo[code]
+            elif not r.get("sbd") or days_since(r.get("_upd"), self.today) > 60:
                 del self.ipo[code]
         log(f"- 공모(증권신고서 지분증권, 비상장사): {len(filers)}곳")
+
+    def ipo_docs(self, rec: dict) -> None:
+        """최근 투자설명서(없으면 증권신고서)와 증권발행실적보고서 원문을 읽는다. 공시가 바뀌었을 때만."""
+        reps = rec.get("reports") or []
+        mains = [x for x in reps if ("투자설명서" in x[1] and "일괄" not in x[1]) or P.is_equity_registration(x[1])]
+        results = [x for x in reps if "증권발행실적보고서" in x[1] and "합병" not in x[1]]
+        main = max(mains, key=lambda x: (x[0], x[2])) if mains else None
+        res = max(results, key=lambda x: (x[0], x[2])) if results else None
+        floor = P.listing_floor(rec.get("sbd"), rec.get("pymd"), rec.get("first"))
+        if rec.get("lst") and not P.listing_ok(rec["lst"], floor):
+            rec["lst"] = None
+        src = f"{main[2] if main else ''}|{res[2] if res else ''}"
+        if rec.get("_dsrc") == src and rec.get("_dv") == DOC_VERSION:
+            return
+        try:
+            if main:
+                doc = self.d.document_text(main[2])
+                dem = P.demand_dates(doc)
+                if dem and (not rec.get("sbd") or dem[1] <= rec["sbd"][0]):
+                    rec["dem"] = dem
+                rec["lk"] = P.lockup_table(doc) or rec.get("lk")
+                rec["lkt"] = P.lockup_timeline(doc) or rec.get("lkt")
+                if not res:
+                    rec["lst"] = P.listing_date(doc, floor) or rec.get("lst")
+            if res:
+                doc = self.d.document_text(res[2])
+                rec["lst"] = P.listing_date(doc, floor) or rec.get("lst")
+                rec["inst"] = P.inst_commit(doc) or rec.get("inst")
+        except DartError:
+            return  # 다음 실행 때 다시
+        rec["_dsrc"], rec["_dv"] = src, DOC_VERSION
 
     # 5. 회사별 상세
     def details(self) -> None:
@@ -444,6 +487,7 @@ class Builder:
                 "pymd": r.get("pymd"), "price": r.get("price"), "total": r.get("total"), "lead": r.get("lead"),
                 "ceo": r.get("ceo"), "s": r.get("stock"), "spac": ("스팩" in (r.get("n") or "")) or ("기업인수목적" in (r.get("n") or "")),
                 "lst": lst, "hm": r.get("hm"), "ir": r.get("ir"), "tel": r.get("tel"), "rc": last[2], "reports": sorted(r.get("reports") or [], reverse=True)[:8],
+                "dem": r.get("dem"), "lk": r.get("lk"), "lkt": r.get("lkt"), "inst": r.get("inst"), "rel": release_events(r, lst),
             })
         ipo_rows.sort(key=lambda x: (x.get("sbd") or ["9999"])[0])
         save("ipo.json", ipo_rows)
