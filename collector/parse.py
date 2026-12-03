@@ -506,10 +506,11 @@ def inst_commit(doc: str) -> list[list] | None:
             continue
         for r in rows:
             m = re.fullmatch(r"(\d+(?:개월|일))(?:확약)?", re.sub(r"\s", "", r[0]) if r else "")
-            nums = [c for c in r[1:] if re.fullmatch(r"[\d,]+", c or "")]
-            if m and nums and num(nums[-1]):
+            vals = r[1:]
+            qty = num(vals[-2]) if len(vals) >= 2 else None  # 줄 끝은 '합계 수량 | 합계 비중'
+            if m and qty and re.fullmatch(r"[\d,]+", vals[-2]):
                 pp = period(m.group(1))
-                out.append([pp[0], pp[1], pp[2], int(num(nums[-1]))])
+                out.append([pp[0], pp[1], pp[2], int(qty)])
         if out:
             break
     if not out:

@@ -393,6 +393,7 @@
   const ipoClick = (e) => { const c = e.target.closest("[data-c]")?.dataset.c; if (c) openIpo(c); };
   ["#t-ipo tbody", "#c-ipo", "#cal", "#upcoming"].forEach((s) => $(s).addEventListener("click", ipoClick));
 
+  const VC_RE = /투자조합|벤처|신기술|펀드|사모투자|창업투자|인베스트|파트너스|캐피탈|PEF|투자신탁|에쿼티|Venture|Partners|Capital/i;
   // 보호예수 표: 상장일을 알면 해제 예정일, 모르면 '상장 후 기간'
   function lockupHtml(r) {
     const t = keyOf(new Date());
@@ -407,9 +408,15 @@
     }
     if (!rows.length) return '<p class="note">투자설명서에서 의무보유 표를 찾지 못했습니다. 원문의 「공모 후 지분율 및 의무보유 기간」을 확인하세요.</p>';
     const day0 = (r.lkt || [])[0];
+    // 이름으로 본 투자자 종류 (이름에 투자조합·벤처·펀드 등 → VC·투자조합, 최대주주 = 대표이사 이름 → 대표이사)
+    const ceos = String(r.ceo || "").split(/[,·\s]+/).filter((x) => x.length > 1);
+    const kind = (cat, nm) => [
+      /최대주주/.test(cat) && (nm || []).some((n) => ceos.includes(n)) ? '<span class="pill kind ceo">대표이사</span>' : "",
+      (nm || []).some((n) => VC_RE.test(n)) ? '<span class="pill kind vc">VC·투자조합</span>' : "",
+    ].join("");
     return `<div class="panel lk-panel"><table class="lk"><thead><tr><th class="l">해제 예정일 <span class="u">기간</span></th><th class="l">구분</th><th>주식수 <span class="u">지분율</span></th></tr></thead><tbody>${rows.map(([d, cat, per, sh, pct, nm, past]) =>
-      `<tr class="${past ? "past" : ""}"><td class="l nw">${d}<span class="sub">${esc(per)}</span></td><td class="l">${esc(cat)}${nm && nm.length ? `<span class="sub">${esc(nm.join(", "))}</span>` : ""}</td><td class="nw">${shr(sh)}<span class="sub">${has(pct) ? fmt(pct, 2) + "%" : ""}</span></td></tr>`).join("")}</tbody></table></div>
-      <p class="note">${day0 ? `상장일 유통가능 물량 ${shr(day0[3])}(${fmt(day0[4], 2)}%) · ` : ""}해제 예정일 = 상장일 + 의무보유 기간(투자설명서·증권발행실적보고서 기준 계산). 지분율은 상장예정주식수 기준. 실제 해제일은 공시로 확인하세요.</p>`;
+      `<tr class="${past ? "past" : ""}"><td class="l nw">${d}<span class="sub">${esc(per)}</span></td><td class="l">${esc(cat)}${kind(cat, nm)}${nm && nm.length ? `<span class="sub">${esc(nm.join(", "))}</span>` : ""}</td><td class="nw">${shr(sh)}<span class="sub">${has(pct) ? fmt(pct, 2) + "%" : ""}</span></td></tr>`).join("")}</tbody></table></div>
+      <p class="note">${day0 ? `상장일 유통가능 물량 ${shr(day0[3])}(${fmt(day0[4], 2)}%) · ` : ""}해제 예정일 = 상장일 + 의무보유 기간(투자설명서·증권발행실적보고서 기준 계산). 구분은 투자설명서 표 그대로이며, 'VC·투자조합'·'대표이사' 표시는 주주 이름으로 붙인 것입니다. 지분율은 상장예정주식수 기준. 실제 해제일은 공시로 확인하세요.</p>`;
   }
 
   function openIpo(c) {

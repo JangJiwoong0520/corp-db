@@ -352,3 +352,6 @@ table.lk th .u { color: var(--faint); font-weight: 500; font-size: 11px; }
 table.lk td, table.lk th { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 table.lk td.nw, table.lk th:first-child, table.lk th:last-child { white-space: nowrap; }
 table.lk td .sub { margin-top: 2px; }
+.pill.kind { margin-left: 6px; font-size: 10.5px; padding: 2px 6px; vertical-align: 1px; }
+.pill.kind.vc { color: var(--mz); background: color-mix(in srgb, var(--mz) 12%, transparent); }
+.pill.kind.ceo { color: var(--ri); background: color-mix(in srgb, var(--ri) 12%, transparent); }

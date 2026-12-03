@@ -177,8 +177,9 @@ class ParseTest(unittest.TestCase):
         cum = ("<p>[기간별 유통가능 주식수] 구분 유통가능 주식수 비율 상장일 유통가능 5,000,000주 30.00% 상장후 1개월뒤 유통가능 5,000,000주 30.00% "
                "상장후 2개월뒤 유통가능 7,000,000주 40,00% 상장후 3년뒤 유통가능 17,000,000주 100.00%</p>")
         self.assertEqual(P.lockup_timeline(cum), [["상장일", 0, 0, 5000000, 30.0], ["2개월", 2, 0, 2000000, 10.0], ["3년", 36, 0, 10000000, 60.0]])
-        te = "<TABLE><TR><TD>6개월</TD><TE>1,000</TE><TE>1.0</TE></TR><TR><TD>미확약</TD><TE>9,000</TE><TE>9.0</TE></TR></TABLE>"
-        self.assertEqual(P.inst_commit(te), [["6개월", 6, 0, 1000]])
+        te = ("<TABLE><TR><TD>15일</TD><TE>5</TE><TE>0.1</TE><TE>10</TE><TE>0</TE></TR><TR><TD>6개월</TD><TE>1,000</TE><TE>1.0</TE><TE>1,000</TE><TE>1.0</TE></TR>"
+              "<TR><TD>3개월</TD><TE>-</TE><TE>-</TE><TE>-</TE><TE>-</TE></TR><TR><TD>미확약</TD><TE>9,000</TE><TE>9.0</TE><TE>9,000</TE><TE>99</TE></TR></TABLE>")
+        self.assertEqual(P.inst_commit(te), [["15일", 0, 15, 10], ["6개월", 6, 0, 1000]])
         self.assertEqual(P._cat("5% 이상주요주주"), "5% 이상 주주")
         self.assertEqual(P._cat("1% 미만 소유 주주"), "1% 미만 주주")
         # 칸이 하나뿐인 줄이 섞인 표도 오류 없이
