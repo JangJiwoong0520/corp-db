@@ -174,6 +174,13 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(lb[0][:6], ["벤처금융(VC)", "1개월", 1, 0, 500000, 2.8])
         self.assertEqual(lb[1][:6], ["최대주주 등", "2년 6개월", 30, 0, 8000000, 45.0])
         self.assertEqual(P.inst_commit(RESULTS_TABLE), [["3개월", 3, 0, 15824], ["6개월", 6, 0, 597478]])
+        cum = ("<p>[기간별 유통가능 주식수] 구분 유통가능 주식수 비율 상장일 유통가능 5,000,000주 30.00% 상장후 1개월뒤 유통가능 5,000,000주 30.00% "
+               "상장후 2개월뒤 유통가능 7,000,000주 40,00% 상장후 3년뒤 유통가능 17,000,000주 100.00%</p>")
+        self.assertEqual(P.lockup_timeline(cum), [["상장일", 0, 0, 5000000, 30.0], ["2개월", 2, 0, 2000000, 10.0], ["3년", 36, 0, 10000000, 60.0]])
+        te = "<TABLE><TR><TD>6개월</TD><TE>1,000</TE><TE>1.0</TE></TR><TR><TD>미확약</TD><TE>9,000</TE><TE>9.0</TE></TR></TABLE>"
+        self.assertEqual(P.inst_commit(te), [["6개월", 6, 0, 1000]])
+        self.assertEqual(P._cat("5% 이상주요주주"), "5% 이상 주주")
+        self.assertEqual(P._cat("1% 미만 소유 주주"), "1% 미만 주주")
         # 칸이 하나뿐인 줄이 섞인 표도 오류 없이
         odd = "<TABLE><TR><TD>유통가능 매각제한 안내</TD></TR><TR><TD>-</TD></TR></TABLE>"
         self.assertIsNone(P.lockup_table(odd))

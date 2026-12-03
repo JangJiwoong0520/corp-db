@@ -386,7 +386,7 @@ def period(text: str) -> tuple[str, int, int] | None:
 
 
 def _cells(tr: str) -> list[str]:
-    return [re.sub(r"\s+", " ", html_text(c)).strip() for c in re.findall(r"(?is)<T[DH][^>]*>.*?</T[DH]>", tr)]
+    return [re.sub(r"\s+", " ", html_text(c)).strip() for c in re.findall(r"(?is)<T[DHE][^>]*>.*?</T[DHE]>", tr)]
 
 
 def _cat(raw: str) -> str | None:
@@ -401,6 +401,9 @@ def _cat(raw: str) -> str | None:
         return "상장주선인(주관사)"
     if "우리사주" in t:
         return "우리사주조합"
+    m = re.fullmatch(r"(\d+)%(이상|미만)(?:소유|주요)?주주", t)
+    if m:
+        return f"{m.group(1)}% {m.group(2)} 주주"
     return re.sub(r"\s+", " ", raw).strip() or None
 
 
@@ -458,7 +461,7 @@ def lockup_timeline(doc: str) -> list[list] | None:
     flat = _flat(doc)
     i = flat.rfind("상장일유통가능물량은")
     if i < 0:
-        return None
+        return _timeline_cumulative(flat)
     seg = flat[i: i + 3000]
     m0 = re.match(r"상장일유통가능물량은([\d,]+)주?\((?:상장일기준)?([\d.]+)%", seg)
     out = [["상장일", 0, 0, int(num(m0.group(1)) or 0), num(m0.group(2))]] if m0 else []
@@ -467,6 +470,28 @@ def lockup_timeline(doc: str) -> list[list] | None:
         if p:
             out.append([p[0], p[1], p[2], int(num(m.group(2)) or 0), num(m.group(3))])
     return out or None
+
+
+def _timeline_cumulative(flat: str) -> list[list] | None:
+    """'[기간별 유통가능 주식수] 상장일 유통가능 X주 Y% 상장후 1개월뒤 유통가능 …'(누적) → 증가분"""
+    i = flat.rfind("상장일유통가능")
+    if i < 0:
+        return None
+    seg = flat[i: i + 1500]
+    pct = lambda x: num(x.replace(",", "."))  # noqa: E731  ('40,83%' 오타 대비)
+    m0 = re.match(r"상장일유통가능(?:주식수|물량)?([\d,]+)주([\d.,]+)%", seg)
+    if not m0:
+        return None
+    cum = [["상장일", 0, 0, int(num(m0.group(1)) or 0), pct(m0.group(2))]]
+    for m in re.finditer(r"상장후((?:\d+년)?(?:\d+개월)?(?:\d+일)?)뒤유통가능(?:주식수|물량)?([\d,]+)주([\d.,]+)%", seg):
+        p = period(m.group(1))
+        if p:
+            cum.append([p[0], p[1], p[2], int(num(m.group(2)) or 0), pct(m.group(3))])
+    out = [cum[0]]
+    for a, b in zip(cum, cum[1:]):
+        if b[3] > a[3]:
+            out.append([b[0], b[1], b[2], b[3] - a[3], round((b[4] or 0) - (a[4] or 0), 2)])
+    return out
 
 
 def inst_commit(doc: str) -> list[list] | None:
