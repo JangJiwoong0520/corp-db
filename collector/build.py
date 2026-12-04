@@ -489,7 +489,8 @@ class Builder:
             try:
                 o = self.ci.outline(r["_crno"]) or {}
                 r["ind"] = o.get("ind") or r.get("ind")
-                r["lds"] = o.get("lds") or r.get("lds")
+                # 코스닥 → 코스피 이전상장 후에는 새 시장 날짜만 오므로, 예전에 받은 날짜를 지우지 않고 합침
+                r["lds"] = {**(r.get("lds") or {}), **(o.get("lds") or {})} or None
                 r["_ind"] = self.today.isoformat()
                 r["_civ"] = CI_VERSION
             except CorpInfoError as e:

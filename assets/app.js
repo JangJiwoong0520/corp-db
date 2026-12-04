@@ -205,7 +205,7 @@
     $("#count").innerHTML = `${fmt(rows.length)}곳 · 회사를 누르면 상세 정보` +
       (sortKey !== DEFAULT_SORT || sortAsc ? ` · <button class="linkbtn" id="sort-reset">정렬 해제</button>` : "") +
       (F.flags.has("fav") ? ` · ★ 즐겨찾기는 이 기기(브라우저)에만 저장됩니다 · <button class="linkbtn" id="fav-share">다른 기기로 옮기기</button>` : "") +
-      (F.flags.has("new1y") ? " · 상장일: 금융위원회 기업기본정보(없으면 공모 공시)" : "");
+      (F.flags.has("new1y") ? " · 상장일: 금융위원회 기업기본정보(없으면 공모 공시). 코스닥→코스피 이전상장 회사는 2026-12 이전 이전상장이면 이전상장일로 나옵니다" : "");
     $("#t-listed thead").innerHTML = "<tr>" + COLS.map((c) => `<th class="${c.cls || ""} ${c.k === sortKey ? "sorted" + (sortAsc ? " asc" : "") : ""}" data-k="${c.k}">${c.t}${c.u ? `<span class="u">${c.u}</span>` : ""}</th>`).join("") + "</tr>";
     $("#t-listed tbody").innerHTML = slice.map(rowHtml).join("") || `<tr><td class="l" colspan="9">조건에 맞는 회사가 없습니다</td></tr>`;
     $("#c-listed").innerHTML = slice.map(cardHtml).join("") || `<p class="note">조건에 맞는 회사가 없습니다</p>`;

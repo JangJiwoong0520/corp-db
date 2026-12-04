@@ -225,6 +225,14 @@ class BuildTest(unittest.TestCase):
         self.assertTrue(b.company_due(b.cos["90000003"]))
         b.detail_one("90000003")
         self.assertEqual(b.cos["90000003"]["reg"], "서울")
+        # 코스피로 이전상장해 새 응답엔 코스피 날짜만 와도 처음 상장일(코스닥)은 그대로
+        FakeCI.outline = lambda self, crno: {"ind": "가상 제조업", "lds": {"Y": "2026-11-01"}}
+        b.cos["90000003"]["_civ"] = 0
+        b.detail_one("90000003")
+        b.outputs()
+        one = next(r for r in build.load("listed.json", []) if r["c"] == "90000003")
+        self.assertEqual(one["ld"], "2026-06-01")
+        self.assertEqual(one["lds"], {"K": "2026-06-01", "Y": "2026-11-01"})
 
     def test_budget_resume(self):
         b = build.Builder(FakeDart(budget=200), None, TODAY)
