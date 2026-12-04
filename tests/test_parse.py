@@ -206,6 +206,22 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(P.region("충청남도 가상시"), "충남")
         self.assertEqual(P.region("경기도 가상시"), "경기")
         self.assertIsNone(P.region(""))
+        self.assertEqual(P.region("(16000) 경기도 가상시 가상로 1"), "경기")  # 우편번호가 앞에
+        self.assertEqual(P.region("Unit 1201, 12/F, Virtual Tower, Hong Kong"), "해외")
+        self.assertEqual(P.region("308, Virtual-ro, Gangnam-gu, Seoul"), "서울")
+        self.assertEqual(P.region("1, Virtual-ro, Gwangju-si, Gyeonggi-do"), "경기")
+
+    def test_listing_dates(self):
+        self.assertEqual(P.fsc_date("02/04/23"), "2002-04-23")
+        self.assertEqual(P.fsc_date("78/10/30"), "1978-10-30")
+        self.assertEqual(P.fsc_date("25/11/03"), "2025-11-03")
+        self.assertIsNone(P.fsc_date("00010101"))
+        self.assertIsNone(P.fsc_date(""))
+        item = {"enpXchgLstgDt": "26/03/02", "enpKosdaqLstgDt": "15/07/01", "enpKrxLstgDt": ""}
+        self.assertEqual(P.listing_dates(item), {"Y": "2026-03-02", "K": "2015-07-01"})
+        self.assertEqual(P.first_listing(P.listing_dates(item)), "2015-07-01")  # 이전상장은 처음 상장한 날
+        self.assertEqual(P.first_listing({"X": "2020-01-02"}), "2020-01-02")
+        self.assertIsNone(P.first_listing({}))
 
     def test_document_main_first(self):
         import io, zipfile

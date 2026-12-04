@@ -237,13 +237,68 @@ REGIONS = {"서울": "서울", "부산": "부산", "대구": "대구", "인천":
            "경상남": "경남", "경남": "경남", "제주": "제주"}
 
 
+# 영문 주소 (경기도 광주시 'Gwangju-si, Gyeonggi-do'가 광주로 잡히지 않게 gyeonggi를 먼저)
+REGIONS_EN = {"gyeonggi": "경기", "seoul": "서울", "busan": "부산", "daegu": "대구", "incheon": "인천", "daejeon": "대전",
+              "ulsan": "울산", "sejong": "세종", "gangwon": "강원", "chungcheongbuk": "충북", "chungbuk": "충북",
+              "chungcheongnam": "충남", "chungnam": "충남", "jeollabuk": "전북", "jeonbuk": "전북", "jeollanam": "전남",
+              "jeonnam": "전남", "gyeongsangbuk": "경북", "gyeongbuk": "경북", "gyeongsangnam": "경남", "gyeongnam": "경남",
+              "jeju": "제주", "gwangju": "광주"}
+REGION_NAMES = set(REGIONS.values()) | {"해외"}
+
+
 def region(addr: str) -> str | None:
-    """주소 → 시·도 약칭 (예: 서울특별시 → 서울)"""
-    first = (addr or "").strip().split(" ")[0]
-    for k, v in REGIONS.items():
-        if first.startswith(k):
+    """주소 → 시·도 약칭 (예: 서울특별시 → 서울). 앞에 우편번호가 붙거나 영문 주소여도 찾고, 국내 시·도가 없으면 '해외'"""
+    a = (addr or "").strip()
+    if not a:
+        return None
+    for tok in a.split()[:4]:
+        tok = tok.strip("(),")
+        for k, v in REGIONS.items():
+            if tok.startswith(k):
+                return v
+    low = a.lower()
+    for k, v in REGIONS_EN.items():
+        if re.search(rf"\b{k}", low):
             return v
-    return first[:4] or None
+    return "해외"
+
+
+def fsc_date(s: str | None) -> str | None:
+    """금융위원회 기업기본정보 날짜 '02/04/23'(YY/MM/DD) 또는 'YYYYMMDD' → YYYY-MM-DD ('00010101' 같은 빈 값은 None)"""
+    s = (s or "").strip()
+    m = re.fullmatch(r"(\d{2})/(\d{1,2})/(\d{1,2})", s)
+    if m:
+        yy = int(m.group(1))
+        y = 2000 + yy if yy <= dt.date.today().year % 100 + 1 else 1900 + yy
+        mo, d = int(m.group(2)), int(m.group(3))
+    else:
+        m = re.fullmatch(r"(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})", s)
+        if not m:
+            return None
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if y < 1950:
+        return None
+    try:
+        return dt.date(y, mo, d).isoformat()
+    except ValueError:
+        return None
+
+
+def listing_dates(item: dict) -> dict:
+    """기업기본정보 항목 → {'Y': 코스피 상장일, 'K': 코스닥 상장일, 'X': KRX 상장일} (있는 것만)"""
+    out = {}
+    for k, m in (("enpXchgLstgDt", "Y"), ("enpKosdaqLstgDt", "K"), ("enpKrxLstgDt", "X")):
+        d = fsc_date(item.get(k))
+        if d:
+            out[m] = d
+    return out
+
+
+def first_listing(lds: dict | None) -> str | None:
+    """처음 상장한 날: 코스피·코스닥 중 이른 날 (이전상장은 처음 날 기준), 둘 다 없으면 KRX 상장일"""
+    lds = lds or {}
+    main = [v for k, v in lds.items() if k in ("Y", "K")]
+    return min(main) if main else lds.get("X")
 
 
 def is_equity_registration(report_nm: str) -> bool:

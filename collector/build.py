@@ -29,6 +29,7 @@ ANNUAL = "11011"
 MARKETS = {"Y": "코스피", "K": "코스닥", "N": "코넥스"}
 HOLDER_VERSION = 2  # 최대주주 지분 계산 방식 버전
 COMPANY_VERSION = 2  # 기업개황에서 받는 항목 버전 (2: 홈페이지·IR·대표번호 추가)
+CI_VERSION = 2  # 금융위원회 기업기본정보에서 받는 항목 버전 (2: 상장일 추가)
 DOC_VERSION = 3  # 공모 원문에서 읽는 항목 버전 (1: 수요예측·보호예수·기관 확약·상장일, 2: 표 모양 두 가지·확약 표, 3: TE 칸·누적 유통표·구분 이름)
 LOCK_KEEP_DAYS = 3 * 365 + 60  # 상장한 공모 회사는 보호예수(최대 3년) 동안 남겨 둠
 LOCK_VERSION = 3  # 지난 공모 판정 규칙 버전 — 올라가면 해당 판정만 한 번 다시 봄
@@ -424,12 +425,12 @@ class Builder:
             r = self.cos[c]
             if r.get("_per") != self.fy and (days_since(r.get("_per_try"), self.today) >= 30 or self.can_use_quarter(r)):
                 return 0
-            if days_since(r.get("_co"), self.today) > 120 or r.get("_cov") != COMPANY_VERSION:
+            if self.company_due(r):
                 return 1
             if self.needs_holder_fix(r):
                 return 3
-            if self.ci and r.get("_crno") and days_since(r.get("_ind"), self.today) > 180:
-                return 4  # 업종 이름 아직 없음 (공공데이터포털만 호출, DART 호출 없음)
+            if self.ci and r.get("_crno") and self.ci_due(r):
+                return 4  # 업종 이름·상장일 (공공데이터포털만 호출, DART 호출 없음)
             if r.get("_evsig") != self.event_sig(c):
                 return 2
             return 9
@@ -458,9 +459,19 @@ class Builder:
     def event_sig(self, c: str) -> str:
         return ",".join(sorted(k for k, v in self.events.items() if v[0] == c))
 
+    def company_due(self, r: dict) -> bool:
+        """기업개황 다시 받을 때: 넉 달 지남, 받는 항목이 바뀜, 지역이 주소 조각으로 잘못 들어감(해외 주소 등)"""
+        bad_reg = bool(r.get("reg")) and r["reg"] not in P.REGION_NAMES
+        return days_since(r.get("_co"), self.today) > 120 or r.get("_cov") != COMPANY_VERSION or bad_reg
+
+    def ci_due(self, r: dict) -> bool:
+        """기업기본정보(업종명·상장일) 다시 받을 때: 반년 지남, 항목이 바뀜, 상장일이 아직 없음(일주일마다)"""
+        age = days_since(r.get("_ind"), self.today)
+        return age > 180 or r.get("_civ") != CI_VERSION or (not r.get("lds") and age > 7)
+
     def detail_one(self, c: str) -> None:
         r = self.cos[c]
-        if days_since(r.get("_co"), self.today) > 120 or r.get("_cov") != COMPANY_VERSION:
+        if self.company_due(r):
             info = self.d.get("company.json", corp_code=c)
             if info:
                 r.update(
@@ -474,10 +485,13 @@ class Builder:
                 )
             r["_co"] = self.today.isoformat()
             r["_cov"] = COMPANY_VERSION
-        if self.ci and r.get("_crno") and days_since(r.get("_ind"), self.today) > 180:
+        if self.ci and r.get("_crno") and self.ci_due(r):
             try:
-                r["ind"] = self.ci.industry(r["_crno"]) or r.get("ind")
+                o = self.ci.outline(r["_crno"]) or {}
+                r["ind"] = o.get("ind") or r.get("ind")
+                r["lds"] = o.get("lds") or r.get("lds")
                 r["_ind"] = self.today.isoformat()
+                r["_civ"] = CI_VERSION
             except CorpInfoError as e:
                 log(f"  ⚠️ 업종명 조회 중단: {e}")
                 self.ci = None
@@ -562,6 +576,9 @@ class Builder:
         by_c: dict[str, list] = {}
         for k, v in self.events.items():
             by_c.setdefault(v[0], []).append([v[1], v[2], k, v[3] if len(v) > 3 else None])
+        # 상장일: 기업기본정보가 우선, 없으면 공모 탭·지난 공모(보호예수) 자료의 상장일
+        ipo_lst = {c: r.get("lst") for c, r in self.lock.get("cos", {}).items() if r.get("_st") == "ipo" and r.get("lst")}
+        ipo_lst.update({c: r["lst"] for c, r in self.ipo.items() if r.get("listed") and r.get("lst")})
         rows = []
         for c in self.active():
             r = self.cos[c]
@@ -576,6 +593,9 @@ class Builder:
             out["mz"], out["ri"], out["tq"] = agg["MZ"], agg["RI"], agg["TQ"]
             out["evl"] = ev[:12]
             out["ind"] = r.get("ind") or (f"업종코드 {r['ind_code']}" if r.get("ind_code") else None)
+            lds = {k: v for k, v in (r.get("lds") or {}).items() if k in ("Y", "K")}
+            out["ld"] = P.first_listing(r.get("lds")) or ipo_lst.get(c)
+            out["lds"] = lds if len(lds) > 1 else None  # 코스닥 → 코스피 이전상장처럼 두 시장 날짜가 있을 때만
             rows.append({k: v for k, v in out.items() if v not in (None, [], "")})
         rows.sort(key=lambda x: x.get("n", ""))
         save("listed.json", rows)

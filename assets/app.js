@@ -16,7 +16,14 @@
   const dartLink = (rc) => `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${encodeURIComponent(rc)}`;
   const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
   const mk = (m) => (MARKET[m] ? `<span class="mk ${m}">${MARKET[m]}</span>` : "");
-  const sub = (r) => [r.ind, has(r.age) ? `대표 ${r.age}세` : "", r.reg].filter(Boolean).map(esc).join(" · ");
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const YEAR_AGO = (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return ymd(d); })();
+  const sub = (r) => [r.ind, has(r.age) ? `대표 ${r.age}세` : "", r.reg, r.ld && r.ld >= YEAR_AGO ? `${r.ld.slice(2).replace(/-/g, ".")} 상장` : ""].filter(Boolean).map(esc).join(" · ");
+
+  // ── 즐겨찾기: 이 기기 브라우저에만 저장 (저장소·공개 페이지에는 올리지 않음) ──
+  const FAV = new Set((() => { try { const v = JSON.parse(store.get("fav") || "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } })());
+  const saveFav = () => store.set("fav", JSON.stringify([...FAV]));
+  const starBtn = (c) => `<button class="star" data-fav="${esc(c)}" aria-pressed="${FAV.has(c)}" aria-label="즐겨찾기" title="즐겨찾기">★</button>`;
 
   let LISTED = [], IPO = [], LOCK = [], META = {};
 
@@ -44,11 +51,14 @@
   $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
   // ── 상장사: 필터 상태 ──
-  const F = { q: "", market: "", flags: new Set(), rev: NaN, cash: NaN, cap: NaN };
+  const F = { q: "", market: "", flags: new Set(), regs: new Set(), rev: NaN, cash: NaN, cap: NaN };
   const FLAG = {
     mz: (r) => !!r.mz, ri: (r) => !!r.ri, tq: (r) => !!r.tq,
     age: (r) => r.age >= 60, bond: (r) => r.bond > 0, chg: (r) => r.chg > 0,
+    fav: (r) => FAV.has(r.c), nofund: (r) => !r.mz && !r.ri, new1y: (r) => !!r.ld && r.ld >= YEAR_AGO,
   };
+  const EXCL = { nofund: ["mz", "ri"], mz: ["nofund"], ri: ["nofund"] };  // 함께 켜면 0곳이 되는 조합
+  const toggleFlag = (f) => { if (F.flags.has(f)) { F.flags.delete(f); return; } F.flags.add(f); (EXCL[f] || []).forEach((x) => F.flags.delete(x)); };
   const KPIS = [
     { f: null, t: "상장사", s: "코스피·코스닥·코넥스" },
     { f: "mz", t: "메자닌 발행", s: "최근 3년 CB·BW·EB" },
@@ -67,22 +77,44 @@
     const b = e.target.closest(".kpi"); if (!b) return;
     const f = b.dataset.f;
     if (!f) { resetFilters(); return; }
-    F.flags.has(f) ? F.flags.delete(f) : F.flags.add(f);
+    toggleFlag(f);
     syncChips(); page = 1; renderListed();
   });
 
   function syncChips() {
     $$("#chips button[data-f]").forEach((b) => b.setAttribute("aria-pressed", String(F.flags.has(b.dataset.f))));
     $$("#f-market button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === F.market)));
+    $("#fav-n").textContent = FAV.size ? fmt(FAV.size) : "";
+    const regs = [...F.regs];
+    $("#f-reg-v").textContent = !regs.length ? "전체" : regs.length <= 3 ? regs.join("·") : `${regs.length}곳`;
+    $("#f-reg").classList.toggle("on", regs.length > 0);
+    $$("#f-reg-pop button[data-reg]").forEach((b) => b.setAttribute("aria-pressed", String(F.regs.has(b.dataset.reg))));
   }
+  // 지역: 여러 곳 함께 고르기 (서울·경기 등)
+  const CAPITAL = ["서울", "경기", "인천"];
+  function renderRegions() {
+    const cnt = {}; LISTED.forEach((r) => { if (r.reg) cnt[r.reg] = (cnt[r.reg] || 0) + 1; });
+    const order = [...CAPITAL, ...Object.keys(cnt).filter((k) => !CAPITAL.includes(k) && k !== "해외").sort((a, b) => cnt[b] - cnt[a]), "해외"].filter((k) => cnt[k]);
+    $("#f-reg-pop").innerHTML = `<div class="dd-row"><button data-all="1">전체</button><button data-cap="1">수도권 <small>서울·경기·인천</small></button><button class="dd-done" data-close="1">완료</button></div>` +
+      order.map((k) => `<button data-reg="${esc(k)}" aria-pressed="false">${esc(k)}<small>${fmt(cnt[k])}</small></button>`).join("");
+  }
+  $("#f-reg-pop").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.close) { $("#f-reg").removeAttribute("open"); return; }
+    if (b.dataset.all) F.regs.clear();
+    else if (b.dataset.cap) { const all = CAPITAL.every((k) => F.regs.has(k)) && F.regs.size === CAPITAL.length; F.regs = new Set(all ? [] : CAPITAL); }
+    else F.regs.has(b.dataset.reg) ? F.regs.delete(b.dataset.reg) : F.regs.add(b.dataset.reg);
+    syncChips(); page = 1; renderListed();
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#f-reg")) $("#f-reg").removeAttribute("open"); });
   function resetFilters() {
-    F.q = ""; F.market = ""; F.flags.clear(); F.rev = NaN; F.cash = NaN; F.cap = NaN;
+    F.q = ""; F.market = ""; F.flags.clear(); F.regs.clear(); F.rev = NaN; F.cash = NaN; F.cap = NaN;
     $("#q").value = ""; $("#f-rev").value = ""; $("#f-cash").value = ""; $("#f-cap").value = "";
     syncChips(); page = 1; renderListed();
   }
   $("#chips").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-f]"); if (!b) return;
-    const f = b.dataset.f; F.flags.has(f) ? F.flags.delete(f) : F.flags.add(f);
+    toggleFlag(b.dataset.f);
     syncChips(); page = 1; renderListed();
   });
   $("#f-market").addEventListener("click", (e) => {
@@ -99,6 +131,7 @@
     return LISTED.filter((r) => {
       if (F.q && ![r.n, r.s, r.ind, r.ceo, r.mh].some((x) => String(x || "").toLowerCase().includes(F.q))) return false;
       if (F.market && r.m !== F.market) return false;
+      if (F.regs.size && !F.regs.has(r.reg)) return false;
       if (!isNaN(F.rev) && !(r.rev >= F.rev)) return false;
       if (!isNaN(F.cash) && !(r.cash >= F.cash)) return false;
       if (!isNaN(F.cap) && !(r.cap >= F.cap)) return false;
@@ -110,7 +143,7 @@
   // ── 상장사: 표·카드 ──
   const SORTV = {
     n: (r) => r.n, cap: (r) => r.cap, rev: (r) => r.rev, op: (r) => r.op, cash: (r) => r.cash, dr: (r) => r.dr, mhr: (r) => r.mhr,
-    tsr: (r) => r.tsr, age: (r) => r.age, bond: (r) => r.bond, mz: (r) => (r.mz ? r.mz[0] : null),
+    tsr: (r) => r.tsr, age: (r) => r.age, bond: (r) => r.bond, mz: (r) => (r.mz ? r.mz[0] : null), ld: (r) => r.ld,
   };
   const COLS = [
     { k: "n", t: "회사", cls: "l co" },
@@ -139,7 +172,7 @@
 
   function rowHtml(r) {
     return `<tr data-c="${esc(r.c)}">
-      <td class="l co"><span class="nm">${esc(r.n)} ${mk(r.m)}</span><span class="sub">${sub(r) || "&nbsp;"}</span></td>
+      <td class="l co">${starBtn(r.c)}<span class="nm">${esc(r.n)} ${mk(r.m)}</span><span class="sub">${sub(r) || "&nbsp;"}</span></td>
       <td class="capc">${num(r.cap)}</td>
       <td>${num(r.rev)}</td>
       <td>${num(r.op)}${has(r.opm) ? `<span class="cell-sub">${fmt(r.opm, 1)}%</span>` : ""}</td>
@@ -152,10 +185,10 @@
   }
   function cardHtml(r) {
     const m = (label, v) => `<div class="metric"><span>${label}</span><b>${v}</b></div>`;
-    return `<button class="card" data-c="${esc(r.c)}">
+    return `<div class="cw"><button class="card" data-c="${esc(r.c)}">
       <div class="top"><div><div class="nm">${esc(r.n)}</div><div class="sub">${sub(r)}</div></div>${mk(r.m)}</div>
       <div class="metrics">${m("시총", has(r.cap) ? won(r.cap) : "–")}${m("매출", has(r.rev) ? won(r.rev) : "–")}${m("영업이익", has(r.op) ? won(r.op) : "–")}${m("현금성자산", has(r.cash) ? won(r.cash) : "–")}</div>
-      ${r.mz || r.ri || r.tq ? pills(r) : ""}</button>`;
+      ${r.mz || r.ri || r.tq ? pills(r) : ""}</button>${starBtn(r.c)}</div>`;
   }
 
   function renderListed() {
@@ -170,7 +203,9 @@
     page = Math.min(page, pages);
     const slice = rows.slice((page - 1) * PER, page * PER);
     $("#count").innerHTML = `${fmt(rows.length)}곳 · 회사를 누르면 상세 정보` +
-      (sortKey !== DEFAULT_SORT || sortAsc ? ` · <button class="linkbtn" id="sort-reset">정렬 해제</button>` : "");
+      (sortKey !== DEFAULT_SORT || sortAsc ? ` · <button class="linkbtn" id="sort-reset">정렬 해제</button>` : "") +
+      (F.flags.has("fav") ? ` · ★ 즐겨찾기는 이 기기(브라우저)에만 저장됩니다 · <button class="linkbtn" id="fav-share">다른 기기로 옮기기</button>` : "") +
+      (F.flags.has("new1y") ? " · 상장일: 금융위원회 기업기본정보(없으면 공모 공시)" : "");
     $("#t-listed thead").innerHTML = "<tr>" + COLS.map((c) => `<th class="${c.cls || ""} ${c.k === sortKey ? "sorted" + (sortAsc ? " asc" : "") : ""}" data-k="${c.k}">${c.t}${c.u ? `<span class="u">${c.u}</span>` : ""}</th>`).join("") + "</tr>";
     $("#t-listed tbody").innerHTML = slice.map(rowHtml).join("") || `<tr><td class="l" colspan="9">조건에 맞는 회사가 없습니다</td></tr>`;
     $("#c-listed").innerHTML = slice.map(cardHtml).join("") || `<p class="note">조건에 맞는 회사가 없습니다</p>`;
@@ -200,9 +235,21 @@
   }
   $("#t-listed thead").addEventListener("click", (e) => { const k = e.target.closest("th")?.dataset.k; if (k && SORTV[k]) setSort(k, true); });
   $("#sort").addEventListener("change", (e) => setSort(e.target.value, false));
-  $("#count").addEventListener("click", (e) => { if (e.target.id === "sort-reset") setSort(DEFAULT_SORT, false); });
+  $("#count").addEventListener("click", (e) => { if (e.target.id === "sort-reset") setSort(DEFAULT_SORT, false); if (e.target.id === "fav-share") shareFav(); });
+  // 다른 기기로 옮기기: 즐겨찾기 고유번호를 붙인 링크 → 그 기기에서 열면 추가
+  async function shareFav() {
+    if (!FAV.size) { alert("즐겨찾기한 회사가 없습니다"); return; }
+    const url = `${location.origin}${location.pathname}#fav=${[...FAV].join(".")}`;
+    try { await navigator.clipboard.writeText(url); alert(`링크를 복사했습니다 (${fmt(FAV.size)}곳).\n다른 기기(아이패드·휴대폰)에서 이 링크를 열면 즐겨찾기가 추가됩니다.`); }
+    catch { prompt("아래 링크를 복사해 다른 기기에서 여세요", url); }
+  }
+  function onStar(btn) {
+    const c = btn.dataset.fav; FAV.has(c) ? FAV.delete(c) : FAV.add(c); saveFav();
+    $$(`[data-fav="${CSS.escape(c)}"]`).forEach((b) => b.setAttribute("aria-pressed", String(FAV.has(c))));
+    if (F.flags.has("fav")) renderListed(); else syncChips();
+  }
   $("#pager").addEventListener("click", (e) => { const p = e.target.closest("button")?.dataset.p; if (p) { page = +p; renderListed(); $("#count").scrollIntoView({ block: "start", behavior: "smooth" }); } });
-  const openFromEvent = (e) => { const c = e.target.closest("[data-c]")?.dataset.c; if (c) openCompany(c); };
+  const openFromEvent = (e) => { const st = e.target.closest(".star"); if (st) { onStar(st); return; } const c = e.target.closest("[data-c]")?.dataset.c; if (c) openCompany(c); };
   $("#t-listed tbody").addEventListener("click", openFromEvent);
   $("#c-listed").addEventListener("click", openFromEvent);
 
@@ -214,6 +261,7 @@
   const sec = (no, title, body) => `<h2 class="sec"><span>${no}</span>${title}</h2>${body}`;
   function openSheet(html) { $("#sheet-content").innerHTML = html; $("#sheet").hidden = false; $(".sheet-body").scrollTop = 0; }
   const closeSheet = () => ($("#sheet").hidden = true);
+  $("#sheet-content").addEventListener("click", (e) => { const b = e.target.closest(".star-btn"); if (b) onStar(b); });
   $("#sheet-close").addEventListener("click", closeSheet);
   $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
@@ -226,11 +274,11 @@
     openSheet(`
       <div class="sh-head"><p class="eyebrow">${esc(MARKET[r.m] || "")} · ${esc(r.s)}</p><h2>${esc(r.n)}</h2>
         <div class="sub">${sub(r)}</div>
-        <div class="sh-links"><a href="https://finance.naver.com/item/main.naver?code=${encodeURIComponent(r.s)}" target="_blank" rel="noopener">시세 보기 ↗</a>
+        <div class="sh-links"><button class="star-btn" data-fav="${esc(r.c)}" aria-pressed="${FAV.has(r.c)}">★ 즐겨찾기</button><a href="https://finance.naver.com/item/main.naver?code=${encodeURIComponent(r.s)}" target="_blank" rel="noopener">시세 보기 ↗</a>
         ${r.lr ? `<a href="${dartLink(r.lr[2])}" target="_blank" rel="noopener">최근 정기보고서 ↗</a>` : ""}${contactLinks(r)}</div></div>
       <div class="sh-body">
         <div class="sh-kpis">${tile("시가총액", won(r.cap), META.cap_date ? `${date8(META.cap_date)} 종가 기준` : "")}${tile("매출", won(r.rev), esc(r.fyl || (r.fy ? `${r.fy} 사업보고서` : "")))}${tile("영업이익", won(r.op), has(r.opm) ? `이익률 ${fmt(r.opm, 1)}%` : "")}${tile("현금성자산", won(r.cash), "연결 우선")}${tile("최대주주+특관", pct(r.mhr), esc(r.mh || ""))}${tile("부채비율", pct(r.dr, 0), "")}</div>
-        ${sec("01", "기본 정보", kv([["대표", esc(r.ceo)], ["대표 나이", has(r.age) ? `${r.age}세` : ""], ["업종", esc(r.ind)], ["지역", esc(r.reg)], ["설립일", date8(r.est)], ["결산월", r.acc ? `${r.acc}월` : ""], ["감사인", esc(r.aud)], ["감사의견", esc(r.audop)], ...contactKv(r)]))}
+        ${sec("01", "기본 정보", kv([["대표", esc(r.ceo)], ["대표 나이", has(r.age) ? `${r.age}세` : ""], ["업종", esc(r.ind)], ["지역", esc(r.reg)], ["상장일", r.lds ? `${r.ld} <small>(코스닥 ${r.lds.K} → 코스피 ${r.lds.Y})</small>` : r.ld || ""], ["설립일", date8(r.est)], ["결산월", r.acc ? `${r.acc}월` : ""], ["감사인", esc(r.aud)], ["감사의견", esc(r.audop)], ...contactKv(r)]))}
         ${sec("02", `재무 <small>${esc(r.fyl || (r.fy ? r.fy + " 사업보고서" : "자료 없음"))} · 억원</small>`, kv([["매출", fmt(r.rev)], ["영업이익", fmt(r.op)], ["당기순이익", fmt(r.ni)], ["자산총계", fmt(r.ta)], ["부채총계", fmt(r.tl)], ["자본총계", fmt(r.te)], ["부채비율", pct(r.dr, 0)], ["현금성자산", fmt(r.cash)], ["회사채 미상환", fmt(r.bond)]]))}
         ${sec("03", `주주·자본${r.perl ? ` <small>${esc(r.perl)}</small>` : ""}`, kv([["최대주주", esc(r.mh)], ["최대주주+특관 지분", pct(r.mhr, 2)], ["최대주주 변동", has(r.chg) ? `${r.chg}건 (해당 사업연도)` : ""], ["발행주식수", has(r.sh) ? `${fmt(r.sh)}주` : ""], ["자기주식 비율", pct(r.tsr, 2)], ["현금배당성향", pct(r.pay)]]))}
         ${sec("04", "임직원", kv([["직원 수", has(r.emp) ? `${fmt(r.emp)}명` : ""], ["1인 평균 급여", has(r.sal) ? `${fmt(r.sal)}백만원` : ""], ["평균 근속", has(r.ten) ? `${fmt(r.ten, 1)}년` : ""]]))}
@@ -514,6 +562,8 @@
   // ── 불러오기 ──
   Promise.all(["listed", "ipo", "meta", "lockups"].map((n) => fetch(`data/${n}.json`, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : n === "meta" ? {} : [])).catch(() => (n === "meta" ? {} : []))))
     .then(([l, i, m, k]) => {
+      const REGS = new Set(["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주", "해외"]);
+      l.forEach((r) => { if (r.reg && !REGS.has(r.reg)) r.reg = "해외"; });  // 해외 주소 조각이 지역에 들어간 예전 자료
       LISTED = l; IPO = i; META = m;
       LOCK = k.map((r) => ({ ...r, lkt: r.d0 ? [r.d0] : null }));
       $("#tab-n-listed").textContent = fmt(LISTED.length);
@@ -522,8 +572,15 @@
       const capTxt = META.cap_date ? ` · 시총 ${date8(META.cap_date)} 종가` : "";
       $("#meta").textContent = META.updated ? `${META.updated} 갱신 · 재무 ${META.fy} 사업보고서 기준${capTxt}${prog}` : "아직 수집 전입니다";
       if (META.cap_date) $("#cap-src").textContent = `· 시총 ${date8(META.cap_date)} 종가 기준`;
-      syncChips(); renderListed(); renderIpo(); renderLock();
-      const t = (location.hash || "").slice(1) || store.get("tab") || "listed";
+      let t = (location.hash || "").slice(1) || store.get("tab") || "listed";
+      const fm = (location.hash || "").match(/^#fav=([\d.]+)$/);  // 다른 기기에서 옮겨 온 즐겨찾기
+      if (fm) {
+        const known = new Set(LISTED.map((r) => r.c));
+        const add = fm[1].split(".").filter((c) => known.has(c) && !FAV.has(c));
+        if (add.length && confirm(`즐겨찾기 ${add.length}곳을 이 기기에 추가할까요?`)) { add.forEach((c) => FAV.add(c)); saveFav(); F.flags.add("fav"); }
+        t = "listed";
+      }
+      renderRegions(); syncChips(); renderListed(); renderIpo(); renderLock();
       showTab(["ipo", "lock"].includes(t) ? t : "listed");
     })
     .catch(() => { $("#meta").textContent = "데이터를 불러오지 못했습니다"; });

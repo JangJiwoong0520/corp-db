@@ -206,8 +206,8 @@ class BuildTest(unittest.TestCase):
 
     def test_industry_for_finished_companies(self):
         class FakeCI:
-            def industry(self, crno):
-                return "가상 제조업"
+            def outline(self, crno):
+                return {"ind": "가상 제조업", "lds": {"K": "2026-06-01"}}
         b = build.Builder(FakeDart(n=1100), None, TODAY)
         for step in (b.universe, b.financials, b.scan_events, b.scan_ipo, b.details):
             step()
@@ -216,6 +216,15 @@ class BuildTest(unittest.TestCase):
         b.details()  # 이미 다 수집된 회사도 업종 이름은 채워야 함
         self.assertEqual(b.cos["90000003"]["ind"], "가상 제조업")
         self.assertEqual(b.d.calls, calls)  # DART 호출은 추가로 하지 않음
+        b.outputs()
+        one = next(r for r in build.load("listed.json", []) if r["c"] == "90000003")
+        self.assertEqual(one["ld"], "2026-06-01")
+        self.assertNotIn("lds", one)  # 한 시장 날짜뿐이면 ld만
+        # 예전 방식으로 주소 조각이 지역에 들어간 회사는 기업개황을 다시 받아 고침
+        b.cos["90000003"]["reg"] = "Unit"
+        self.assertTrue(b.company_due(b.cos["90000003"]))
+        b.detail_one("90000003")
+        self.assertEqual(b.cos["90000003"]["reg"], "서울")
 
     def test_budget_resume(self):
         b = build.Builder(FakeDart(budget=200), None, TODAY)

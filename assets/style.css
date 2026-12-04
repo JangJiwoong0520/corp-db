@@ -380,3 +380,36 @@ table.lk td .sub { margin-top: 2px; }
   #lock-range { width: 100%; } #lock-range button { flex: 1; padding: 7px 4px; }
   .hero-right .tabs button { padding-left: 8px; padding-right: 8px; }
 }
+
+/* ── 상장사: 즐겨찾기·지역 (2026-12-04) ── */
+.star { border: 0; background: none; cursor: pointer; padding: 4px; line-height: 1; font-size: 17px; color: var(--line); }
+.star:hover { color: var(--faint); }
+.star[aria-pressed="true"] { color: #f2b01e; }
+th.co, td.co { position: relative; padding-left: 36px !important; }
+td.co .star { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); }
+.cw { position: relative; }
+.cw .card .top { padding-right: 30px; }
+.cw > .star { position: absolute; top: 9px; right: 8px; font-size: 20px; }
+.star-btn { border: 1px solid rgba(255,255,255,.3); background: transparent; border-radius: 999px; padding: 6px 12px; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #fff; }
+.star-btn[aria-pressed="true"] { color: #2a1d00; border-color: #f2b01e; background: #f2b01e; }
+.fav-chip[aria-pressed="true"] { color: #9a6408 !important; border-color: #f2b01e !important; background: #fff7e0 !important; }
+.fav-chip span:empty { display: none; }
+.dd { position: relative; }
+.dd > summary { list-style: none; border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 6px 12px; cursor: pointer; font-size: 13px; color: var(--text); user-select: none; }
+.dd > summary::-webkit-details-marker { display: none; }
+.dd > summary::after { content: " ▾"; color: var(--faint); }
+.dd > summary b { font-weight: 600; }
+.dd.on > summary { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.dd-pop { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px rgba(13, 26, 18, .16); padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.dd-pop .dd-row { flex-basis: 100%; display: flex; gap: 6px; padding-bottom: 8px; margin-bottom: 2px; border-bottom: 1px solid var(--line-2); }
+.dd-pop small { color: var(--faint); margin-left: 4px; font-weight: 400; font-size: 11.5px; }
+.chips .dd-pop button[aria-pressed="true"] small { color: var(--accent); }
+.dd-done { display: none; }
+@media (max-width: 760px) {
+  /* 휴대폰: 가로로 넘기는 필터 줄 안에서 잘리지 않게 화면 아래쪽 판으로 */
+  .dd-pop { position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; max-height: 62vh; overflow-y: auto; box-shadow: 0 -6px 40px rgba(13, 26, 18, .28); padding: 14px; }
+  .dd-pop .dd-row .dd-done { display: inline-block; margin-left: auto; background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 700; }
+}
+:root[data-theme="dark"] .fav-chip[aria-pressed="true"] { background: #3a2f12 !important; color: #f6c453 !important; }
+:root[data-theme="dark"] .star { color: #2c3a31; }
+:root[data-theme="dark"] .star[aria-pressed="true"] { color: #f2b01e; }
