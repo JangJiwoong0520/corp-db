@@ -295,6 +295,18 @@ class BuildTest(unittest.TestCase):
         b.outputs()
         one = next(r for r in build.load("listed.json", []) if r["c"] == "90000001")
         self.assertEqual(one["fk"], {"ELB": [20.5, "2025-12-31"], "DLS": [9.9, "2025-12-31"]})  # 이제 사업보고서 값
+        # 읽는 규칙이 바뀌면(버전) 예전 결과는 바로 숨기고 먼저 다시 읽음
+        b.cos["90000001"]["_fin"]["v"] = build.FIN_VERSION - 1
+        b.fin_max = 0
+        b.scan_fin()
+        b.outputs()
+        one = next(r for r in build.load("listed.json", []) if r["c"] == "90000001")
+        self.assertNotIn("fk", one)
+        self.assertNotIn("fs", one)
+        b.fin_max = None
+        b.d.read = []
+        b.scan_fin()
+        self.assertEqual(sorted(b.d.read), ["a1", "q2"])
 
 
 if __name__ == "__main__":
