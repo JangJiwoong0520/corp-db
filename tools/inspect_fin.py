@@ -49,7 +49,7 @@ def frags(doc: str) -> dict:
 
 def main() -> None:
     d = Dart(os.environ["DART_API_KEY"], int(os.environ.get("DART_DAILY_BUDGET", "300")))
-    os.makedirs(os.path.join(ROOT, "tmp", "frags"), exist_ok=True)
+    os.makedirs(os.path.join(ROOT, "insp", "frags"), exist_ok=True)
     n = 0
     for r in pick():
         try:
@@ -68,7 +68,7 @@ def main() -> None:
                 continue
             rec = {"c": r["c"], "n": r["n"], "s": r["s"], "rcept_no": rep["rcept_no"], "report_nm": rep["report_nm"],
                    "size": len(doc), **frags(doc)}
-            with open(os.path.join(ROOT, "tmp", "frags", f"{r['c']}_{rep['rcept_no']}.json"), "w") as f:
+            with open(os.path.join(ROOT, "insp", "frags", f"{r['c']}_{rep['rcept_no']}.json"), "w") as f:
                 json.dump(rec, f, ensure_ascii=False)
             n += 1
     print(f"저장 {n}건, DART 호출 {d.calls}회")
