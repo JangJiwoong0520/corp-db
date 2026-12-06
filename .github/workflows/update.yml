@@ -14,6 +14,10 @@ on:
       fin_max:
         description: "(시험용) 이번에 금융상품 주석을 읽을 회사 수 상한 — 비우면 제한 없음"
         default: ""
+      deploy_only:
+        description: "수집 없이 화면만 다시 배포 (수집이 도는 중에도 바로 실행)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ["index.html", "assets/**"]
@@ -26,8 +30,9 @@ permissions:
   pages: write
   id-token: write
 
+# 수집은 한 번에 하나씩. 화면만 배포(push·deploy_only)는 따로 줄을 서서 긴 수집을 기다리지 않음
 concurrency:
-  group: corp-db
+  group: ${{ (github.event_name == 'push' || inputs.deploy_only) && 'corp-db-pages' || 'corp-db' }}
   cancel-in-progress: false
 
 jobs:
@@ -36,10 +41,12 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main  # 실행 시작 시점의 최신 main (화면 배포가 예전 데이터를 올리지 않게)
       - name: 테스트 (가상 데이터)
         run: python3 -m unittest discover -s tests
       - name: 공시 수집
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' && !inputs.deploy_only
         run: python3 -u collector/build.py
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
@@ -47,7 +54,7 @@ jobs:
           DART_DAILY_BUDGET: ${{ inputs.budget || '11000' }}
           FIN_MAX: ${{ inputs.fin_max || '' }}
       - name: 수집 결과 저장
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' && !inputs.deploy_only
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
