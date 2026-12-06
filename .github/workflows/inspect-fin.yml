@@ -1,0 +1,20 @@
+name: (임시) 금융상품 주석 점검
+
+on:
+  push:
+    branches: [inspect-fin]
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 원문 조각 출력 (공개 공시만)
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          DART_DAILY_BUDGET: "200"
+        run: python3 -u tools/inspect_fin.py
