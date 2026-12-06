@@ -75,6 +75,19 @@ class FinTest(unittest.TestCase):
         self.assertEqual(set(res["it"]), {"ELB", "DLS", "RP", "신탁", "발행어음", "IMA", "MMF"})
         self.assertNotIn("발행어음", res["mn"])  # 표에서 금액을 찾았으면 언급 목록에는 넣지 않음
 
+    def test_reads_only_separate_notes_and_unused_funds(self):
+        from fixtures_fin import STRUCTURED_DOC
+        res = one(STRUCTURED_DOC)
+        self.assertEqual(res["it"]["ELB"]["cur"], 30.5)  # 별도 주석 값 (연결 주석의 9,990억 아님)
+        self.assertEqual(res["it"]["발행어음"]["cur"], 80.3)  # 미사용자금 운용내역
+        self.assertNotIn("RP", res["it"])  # 특수관계자 주석·대주주 거래 표는 안 읽음
+        self.assertEqual(res["it"]["DLS"]["cur"], 9.9)  # 퇴직급여 사외적립자산(900억)이 아니라 별도 주석 값
+        self.assertIn("검토", res["mn"]["ELS"])  # 본문 언급도 별도 주석에서만 ('연결회사는 ELS를 발행' 아님)
+
+    def test_negative_is_not_holding(self):
+        doc = FVPL.replace("3,050,000", "(3,050,000)")
+        self.assertNotIn("ELB", one(doc)["it"])  # 금액이 없는 행은 빠짐
+
     def test_base_date_and_eok(self):
         self.assertEqual(FN.base_date("분기보고서 (2026.09)"), "2026-09-30")
         self.assertEqual(FN.base_date("[기재정정]사업보고서 (2025.12)"), "2025-12-31")

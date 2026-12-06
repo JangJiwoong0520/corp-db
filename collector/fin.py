@@ -35,7 +35,7 @@ ANY = re.compile("|".join(f"(?:{rx.pattern})" for _, _, rx in _TYPE_RX), re.I)
 NOT_PRODUCT = re.compile(r"자기\s*주식|자사주|신탁\s*계약에\s*의한|수탁자\s*보유|담보신탁|토지신탁|부동산\s*신탁|임상|RP2D", re.I)
 
 FIN_CTX = re.compile(r"금융\s*자산|금융\s*상품|현금\s*및\s*현금성|현금성\s*자산|운용\s*내역|공정\s*가치|예\s*금|투자\s*자산|유가\s*증권|단기\s*투자|매도\s*가능|상각후\s*원가")
-BAD_CTX = re.compile(r"약정|담보|차입|대출|보증|주식\s*소유|주주|연구\s*개발|소송|임원|특수\s*관계|자기\s*주식")
+BAD_CTX = re.compile(r"약정|담보|차입|대출|보증|주식\s*소유|주주|연구\s*개발|소송|임원|특수\s*관계|자기\s*주식|퇴직|사외\s*적립|종업원\s*급여")
 UNITS = {"원": 1, "천원": 1_000, "백만원": 1_000_000, "억원": 100_000_000}
 UNIT_RX = re.compile(r"단\s*위\s*[:：]?\s*(?:한국\s*)?(백만\s*원|천\s*원|억\s*원|원)(?![가-힣])")
 INLINE_UNIT = re.compile(r"^\(?-?[\d,\.]+\)?\s*(백만원|천원|억원|원)$")
@@ -224,7 +224,7 @@ def table_items(pre: str, table: str) -> list[dict]:
                     if v is not None:
                         vals.append(v)
                         u = _inline_unit(r[i]) or u
-            if not vals or not u:
+            if not vals or not u or sum(vals) <= 0:  # 음수는 보유액이 아님(부채·평가손실)
                 return None
             return sum(vals) * u
 
@@ -272,12 +272,59 @@ def title(pre: str) -> str:
     return t[-110:].strip()
 
 
+# 정기보고서 목차(TITLE): 「III. 재무에 관한 사항」의 '3. 연결재무제표 주석' / '5. 재무제표 주석' / '7-2. 증권의 발행을 통해 조달된 자금의 사용실적'
+# (2026-12-06 실제 사업보고서·분기보고서로 확인). 연결 주석에는 금융 자회사(증권·캐피탈·보험)의 영업 자산이 섞이므로
+# 회사 자체 자금은 별도(재무제표 주석)와 미사용자금 운용내역에서만 읽는다.
+_T_CONS = re.compile(r"^\d+\.연결재무제표주석")
+_T_SEP = re.compile(r"^\d+\.재무제표주석")
+_T_FUND = re.compile(r"^\d+(?:-\d+)?\.증권의발행을통해?조달된자금의사용")
+_T_OFF = re.compile(r"^\d+\.(?:연결)?재무제표$|^\d+\.배당에관한|^\d+\.증권의발행을통한|^\d+\.기타재무에관한|^[IVX]+\.")
+_SUB_SKIP = re.compile(r"퇴직|사외\s*적립|종업원\s*급여|특수\s*관계|금융업")
+
+
+def sections(doc: str) -> list[tuple[int, str | None, str]]:
+    """목차 제목 위치마다 (위치, 구역, 제목). 구역: '별도'·'자금'(읽음), '연결'·None(안 읽음)."""
+    marks, mode = [], None
+    for m in re.finditer(r"(?is)<TITLE[^>]*>(.*?)</TITLE>", doc):
+        t = text(m.group(1))
+        tn = re.sub(r"\s+", "", t)
+        if _T_CONS.match(tn):
+            mode = "연결"
+        elif _T_SEP.match(tn):
+            mode = "별도"
+        elif _T_FUND.match(tn):
+            mode = "자금"
+        elif _T_OFF.match(tn):
+            mode = None
+        marks.append((m.start(), mode, t))
+    return marks
+
+
+def _allowed(marks: list, pos: int) -> bool:
+    if not any(md in ("별도", "연결") for _, md, _ in marks):
+        return True  # 목차를 못 찾은 원문은 표 제목 규칙만으로 판단
+    last = None
+    for p, md, t in marks:
+        if p > pos:
+            break
+        last = (md, t)
+    if not last or last[0] not in ("별도", "자금"):
+        return False
+    sub = last[1]
+    if _SUB_SKIP.search(sub):  # 퇴직급여(사외적립자산)·특수관계자 주석
+        return False
+    return not (re.search(r"부\s*채", sub) and not re.search(r"자\s*산|금융\s*상품", sub))  # 금융부채 주석
+
+
 def scan(doc: str) -> dict:
-    """원문 전체 → 종류별 대표 금액과 근거.
-    대표 금액 = 같은 표 안 같은 종류 행의 합, 여러 표(연결·별도·공정가치 서열 등 중복) 중 가장 큰 값."""
+    """원문 전체 → 종류별 대표 금액과 근거 (별도 재무제표 주석·미사용자금 운용내역만).
+    대표 금액 = 같은 표 안 같은 종류 행의 합, 여러 표(공정가치 서열·미사용자금 등 중복) 중 가장 큰 값."""
     best: dict[str, dict] = {}
     mentions: dict[str, str] = {}
+    marks = sections(doc)
     for m in re.finditer(r"(?is)<TABLE[^>]*>.*?</TABLE>", doc):
+        if not _allowed(marks, m.start()):
+            continue
         pre = doc[max(0, m.start() - 1500):m.start()]
         items = table_items(pre, m.group(0))
         by: dict[str, list[dict]] = {}
@@ -294,7 +341,12 @@ def scan(doc: str) -> dict:
             old = best.get(k)
             if not old or (rec["cur"] or 0, rec["prior"] or 0) > (old["cur"] or 0, old["prior"] or 0):
                 best[k] = rec
-    flat = text(re.sub(r"(?is)<TABLE[^>]*>.*?</TABLE>", " ", doc))
+    body = re.sub(r"(?is)<TABLE[^>]*>.*?</TABLE>", " ", doc)
+    if any(md in ("별도", "연결") for _, md, _ in marks):  # 본문 언급도 읽는 구역에서만
+        bounds = [p for p, _, _ in marks] + [len(doc)]
+        keep = [doc[p:bounds[i + 1]] for i, (p, md, t) in enumerate(marks) if md in ("별도", "자금") and _allowed(marks, p)]
+        body = re.sub(r"(?is)<TABLE[^>]*>.*?</TABLE>", " ", " ".join(keep))
+    flat = text(body)
     for mm in ANY.finditer(flat):
         s = flat[max(0, mm.start() - 120):mm.end() + 120]
         k = kind(mm.group(0))

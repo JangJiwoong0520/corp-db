@@ -37,7 +37,7 @@ CI_VERSION = 2  # 금융위원회 기업기본정보에서 받는 항목 버전 
 DOC_VERSION = 3  # 공모 원문에서 읽는 항목 버전 (1: 수요예측·보호예수·기관 확약·상장일, 2: 표 모양 두 가지·확약 표, 3: TE 칸·누적 유통표·구분 이름)
 LOCK_KEEP_DAYS = 3 * 365 + 60  # 상장한 공모 회사는 보호예수(최대 3년) 동안 남겨 둠
 FIN_REGIONS = ("서울", "경기")  # 금융상품 주석 탐색 지역 (사용자 결정 2026-12-06: 서울+경기 상장사 먼저)
-FIN_VERSION = 1  # 금융상품 읽는 규칙 버전 — 올리면 모두 다시 읽음
+FIN_VERSION = 2  # 금융상품 읽는 규칙 버전 — 올리면 모두 다시 읽음 (2: 별도 주석·미사용자금만)
 LOCK_VERSION = 3  # 지난 공모 판정 규칙 버전 — 올라가면 해당 판정만 한 번 다시 봄
 # (2: 수요예측 낱말 없이도 IPO → "no" 다시, 3: 비상장 때 공모 건너뛰기·상장일 오타 → "old" 다시)
 
@@ -617,7 +617,8 @@ class Builder:
         self.annual_reports()
         targets = self.fin_targets()
         todo = [c for c in targets if self.fin_due(self.cos[c])]
-        todo.sort(key=lambda c: (bool(self.cos[c].get("_fin")), -(self.cos[c].get("cash") or 0)))  # 처음 읽는 회사, 현금 많은 순
+        # 아직 지금 규칙으로 읽지 않은 회사(처음·예전 규칙) 먼저, 그다음 새 보고서 — 각각 현금 많은 순
+        todo.sort(key=lambda c: ((self.cos[c].get("_fin") or {}).get("v") == FIN_VERSION, -(self.cos[c].get("cash") or 0)))
         done = 0
         for c in todo:
             if self.fin_max is not None and done >= self.fin_max:
@@ -631,7 +632,7 @@ class Builder:
             if done % 200 == 0:
                 log(f"  진행 {done:,}/{len(todo):,} (DART 호출 {self.d.calls:,})")
         left = sum(1 for c in targets if self.fin_due(self.cos[c]))
-        hit = sum(1 for c in targets if any(v.get("it") for v in ((self.cos[c].get("_fin") or {}).get("res") or {}).values()))
+        hit = sum(1 for c in targets if any(x.get("it") for x in self.fin_rows(c)))
         log(f"- 금융상품 주석({'·'.join(FIN_REGIONS)} 상장사 {len(targets):,}곳): 이번에 {done:,}곳 읽음, 남은 {left:,}곳, 보유 기재 {hit:,}곳")
 
     def fin_one(self, c: str) -> None:
@@ -644,7 +645,7 @@ class Builder:
             if rc in res:
                 continue
             try:
-                doc = self.d.document_text(rc)
+                doc = self.d.document_text(rc, main_only=True)
             except DartError:
                 f["err"] = self.today.isoformat()  # 오늘은 건너뛰고 다음 실행 때 다시
                 break
@@ -654,8 +655,10 @@ class Builder:
 
     def fin_rows(self, c: str) -> list[dict]:
         """화면용: 보고서별 결과 (최근 기준일 먼저), 나온 것이 있는 보고서만"""
-        res = ((self.cos[c].get("_fin") or {}).get("res")) or {}
-        rows = [{"rc": rc, **v} for rc, v in res.items() if v.get("it") or v.get("mn")]
+        f = self.cos[c].get("_fin") or {}
+        if f.get("v") != FIN_VERSION:  # 예전 규칙으로 읽은 결과는 보여 주지 않음 (다시 읽을 때까지)
+            return []
+        rows = [{"rc": rc, **v} for rc, v in (f.get("res") or {}).items() if v.get("it") or v.get("mn")]
         return sorted(rows, key=lambda x: (x.get("base") or "", x["rc"]), reverse=True)
 
     def save_all(self) -> None:
@@ -691,7 +694,7 @@ class Builder:
             lds = {k: v for k, v in (r.get("lds") or {}).items() if k in ("Y", "K")}
             out["ld"] = P.first_listing(r.get("lds")) or ipo_lst.get(c)
             out["lds"] = lds if len(lds) > 1 else None  # 코스닥 → 코스피 이전상장처럼 두 시장 날짜가 있을 때만
-            if (r.get("_fin") or {}).get("res"):
+            if (r.get("_fin") or {}).get("v") == FIN_VERSION and (r.get("_fin") or {}).get("res"):
                 out["fs"] = 1  # 금융상품 주석을 읽은 회사 (화면에서 '찾지 못함'과 '아직 안 읽음' 구분)
             fr = self.fin_rows(c)
             if fr:
