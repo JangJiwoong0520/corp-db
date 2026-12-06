@@ -84,7 +84,8 @@ class Dart:
         return out
 
     # ── 공시서류 원본 (document.xml: 접수번호 → ZIP) ──
-    def document_text(self, rcept_no: str) -> str:
+    def document_text(self, rcept_no: str, main_only: bool = False) -> str:
+        """main_only: 본문(접수번호.xml)만 — 첨부 감사보고서는 빼고 (정기보고서 주석 읽을 때)"""
         raw = self._raw("document.xml", {"rcept_no": rcept_no})
         if not raw.startswith(b"PK"):
             return ""
@@ -92,6 +93,8 @@ class Dart:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             # 본문(접수번호.xml)을 먼저, 첨부(감사보고서 등, 이름에 _ 붙음)는 그 뒤에 큰 것부터 — 합계 12MB까지
             names = sorted(zf.namelist(), key=lambda n: ("_" in n.rsplit("/", 1)[-1], -zf.getinfo(n).file_size))
+            if main_only:
+                names = names[:1]
             total = 0
             for name in names:
                 total += zf.getinfo(name).file_size

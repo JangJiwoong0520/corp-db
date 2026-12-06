@@ -257,7 +257,7 @@ class BuildTest(unittest.TestCase):
                     return [{"corp_code": "90000001", "report_nm": "사업보고서 (2025.12)", "rcept_dt": "20260315", "rcept_no": "a1"}]
                 return super().search(a, b, **p)
 
-            def document_text(self, rc):
+            def document_text(self, rc, main_only=False):
                 self.tick()
                 self.read = getattr(self, "read", []) + [rc]
                 return self.docs[rc]
