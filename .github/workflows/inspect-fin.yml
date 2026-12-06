@@ -3,18 +3,26 @@ name: (임시) 금융상품 주석 점검
 on:
   push:
     branches: [inspect-fin]
+    paths: ["tools/**", ".github/workflows/inspect-fin.yml"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: 원문 조각 출력 (공개 공시만)
+      - name: 원문 조각 저장 (공개 공시만)
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
-          DART_DAILY_BUDGET: "200"
+          DART_DAILY_BUDGET: "300"
         run: python3 -u tools/inspect_fin.py
+      - name: 임시 브랜치에 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tmp
+          git commit -q -m "(임시) 원문 조각"
+          git push
