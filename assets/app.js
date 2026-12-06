@@ -135,7 +135,18 @@
     else F.regs.has(b.dataset.reg) ? F.regs.delete(b.dataset.reg) : F.regs.add(b.dataset.reg);
     syncChips(); page = 1; renderListed();
   });
-  document.addEventListener("click", (e) => { $$("details.dd[open]").forEach((d) => { if (!d.contains(e.target)) d.removeAttribute("open"); }); });
+  // 휴대폰: 가로로 넘기는 필터 줄 안에 두면 아이폰 Safari에서 목록이 잘려 안 보임 → 열 때 body로 옮겨 화면 아래 판으로 띄움
+  const PHONE = matchMedia("(max-width: 760px)");
+  const popOf = (d) => $(`#${d.id}-pop`);
+  $$("details.dd").forEach((d) => {
+    const pop = popOf(d);
+    d.addEventListener("toggle", () => {
+      if (d.open && PHONE.matches) { document.body.appendChild(pop); document.body.classList.add("dd-sheet-open"); }
+      else if (!d.open && pop.parentNode !== d) d.appendChild(pop);
+      if (!$$("details.dd[open]").length) document.body.classList.remove("dd-sheet-open");
+    });
+  });
+  document.addEventListener("click", (e) => { $$("details.dd[open]").forEach((d) => { if (!d.contains(e.target) && !popOf(d).contains(e.target)) d.removeAttribute("open"); }); });
   function resetFilters() {
     F.q = ""; F.market = ""; F.flags.clear(); F.regs.clear(); F.fins.clear(); F.rev = NaN; F.cash = NaN; F.cap = NaN;
     $("#q").value = ""; $("#f-rev").value = ""; $("#f-cash").value = ""; $("#f-cap").value = "";

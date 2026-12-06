@@ -426,3 +426,12 @@ ul.fin-ev li { padding: 1px 0; }
 ul.fin-mn { padding: 8px 12px; }
 ul.fin-mn li { padding: 3px 0; line-height: 1.45; }
 table.lk td .nw, .fin-ev .nw { white-space: nowrap; color: var(--ink); }
+
+/* 필터 목록이 body로 옮겨졌을 때(휴대폰)도 같은 모양 — '.chips' 밖에서도 적용되게 */
+.dd-pop button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 6px 12px; cursor: pointer; font-size: 13px; color: var(--text); }
+.dd-pop button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.dd-pop button[aria-pressed="true"] small { color: var(--accent); }
+body > .dd-pop { z-index: 60; }
+body.dd-sheet-open::after { content: ""; position: fixed; inset: 0; background: rgba(10, 20, 14, .28); z-index: 59; }
+.dd-pop .dd-row button { white-space: nowrap; }
+@media (max-width: 760px) { .dd-pop .dd-row small { display: none; } }
