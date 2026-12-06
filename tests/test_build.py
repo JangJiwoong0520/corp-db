@@ -245,6 +245,57 @@ class BuildTest(unittest.TestCase):
         done = sum(1 for v in b2.cos.values() if v.get("_per") == b2.fy)
         self.assertEqual(done, 1200)
 
+    def test_fin_scan(self):
+        from fixtures_fin import ANNUAL_DOC, QUARTER_DOC
+
+        class FinDart(FakeDart):
+            docs = {"q1": QUARTER_DOC, "a1": ANNUAL_DOC, "q2": "<P>내용 없음</P>"}
+
+            def search(self, a, b, **p):
+                if p.get("pblntf_detail_ty") == "A001":
+                    self.tick()
+                    return [{"corp_code": "90000001", "report_nm": "사업보고서 (2025.12)", "rcept_dt": "20260315", "rcept_no": "a1"}]
+                return super().search(a, b, **p)
+
+            def document_text(self, rc):
+                self.tick()
+                self.read = getattr(self, "read", []) + [rc]
+                return self.docs[rc]
+
+        b = build.Builder(FinDart(), None, TODAY)
+        b.cos = {
+            "90000001": {"n": "가상전자", "s": "000001", "m": "K", "reg": "서울", "ind_code": "264", "lr": ["20261114", "분기보고서 (2026.09)", "q1"]},
+            "90000002": {"n": "가상해운", "s": "000002", "m": "K", "reg": "부산", "ind_code": "501", "lr": ["20261114", "분기보고서 (2026.09)", "x"]},
+            "90000003": {"n": "가상캐피탈", "s": "000003", "m": "Y", "reg": "경기", "ind_code": "649", "lr": ["20261114", "분기보고서 (2026.09)", "x"]},
+            "90000004": {"n": "가상스팩1호", "s": "000004", "m": "K", "reg": "서울", "ind_code": "649", "lr": ["20261114", "분기보고서 (2026.09)", "x"]},
+        }
+        b.scan_fin()
+        self.assertEqual(b.fin_targets(), ["90000001"])  # 서울·경기, 금융업·스팩 제외
+        self.assertEqual(sorted(b.d.read), ["a1", "q1"])
+        b.outputs()
+        one = next(r for r in build.load("listed.json", []) if r["c"] == "90000001")
+        self.assertEqual(one["fk"]["ELB"], [30.5, "2026-09-30"])  # 최근 보고서(3분기) 값, 사업보고서(20.5)가 아님
+        self.assertEqual(one["fk"]["발행어음"], [80.3, "2026-09-30"])
+        self.assertNotIn("_fin", one)
+        self.assertNotIn("_ar", one)
+        fin = build.load("fin.json", {})
+        self.assertEqual([x["rc"] for x in fin["90000001"]], ["q1", "a1"])  # 기준일 최근 먼저
+        self.assertEqual(fin["90000001"][1]["base"], "2025-12-31")
+        meta = build.load("meta.json", {})
+        self.assertEqual((meta["fin_target"], meta["fin_left"], meta["fin_hit"]), (1, 0, 1))
+        # 다시 돌려도 새 보고서가 없으면 원문을 다시 받지 않음
+        b.d.read = []
+        b.scan_fin()
+        self.assertEqual(b.d.read, [])
+        # 새 분기보고서가 나오면 그것만 읽고, 예전 분기 결과는 버림
+        b.cos["90000001"]["lr"] = ["20270215", "분기보고서 (2026.12)", "q2"]
+        b.scan_fin()
+        self.assertEqual(b.d.read, ["q2"])
+        self.assertEqual(set(b.cos["90000001"]["_fin"]["res"]), {"q2", "a1"})
+        b.outputs()
+        one = next(r for r in build.load("listed.json", []) if r["c"] == "90000001")
+        self.assertEqual(one["fk"], {"ELB": [20.5, "2025-12-31"], "DLS": [9.9, "2025-12-31"]})  # 이제 사업보고서 값
+
 
 if __name__ == "__main__":
     unittest.main()

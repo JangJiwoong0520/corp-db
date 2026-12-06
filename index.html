@@ -45,12 +45,13 @@
       <label class="sort">정렬 <select id="sort">
         <option value="cap">시총 큰 순</option><option value="rev">매출 큰 순</option><option value="op">영업이익 큰 순</option><option value="cash">현금성자산 큰 순</option>
         <option value="mhr">최대주주 지분 높은 순</option><option value="age">대표 나이 많은 순</option><option value="dr">부채비율 높은 순</option>
-        <option value="ld">상장 최근 순</option><option value="mz">메자닌 발행 많은 순</option><option value="bond">회사채 잔액 큰 순</option><option value="n">회사명 순</option>
+        <option value="ld">상장 최근 순</option><option value="mz">메자닌 발행 많은 순</option><option value="bond">회사채 잔액 큰 순</option><option value="fin">금융상품 보유액 큰 순</option><option value="n">회사명 순</option>
       </select></label>
     </div>
     <div class="chips" id="chips">
       <button data-f="fav" aria-pressed="false" class="fav-chip">★ 즐겨찾기 <span id="fav-n"></span></button>
       <details class="dd" id="f-reg"><summary>지역 <b id="f-reg-v">전체</b></summary><div class="dd-pop" id="f-reg-pop"></div></details>
+      <details class="dd" id="f-fin"><summary>금융상품 <b id="f-fin-v">전체</b></summary><div class="dd-pop" id="f-fin-pop"></div></details>
       <button data-f="new1y" aria-pressed="false">상장 1년 내</button>
       <button data-f="mz" aria-pressed="false">메자닌 3년</button>
       <button data-f="ri" aria-pressed="false">유상증자 3년</button>

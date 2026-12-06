@@ -18,7 +18,8 @@
   const mk = (m) => (MARKET[m] ? `<span class="mk ${m}">${MARKET[m]}</span>` : "");
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const YEAR_AGO = (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return ymd(d); })();
-  const sub = (r) => [r.ind, has(r.age) ? `대표 ${r.age}세` : "", r.reg, r.ld && r.ld >= YEAR_AGO ? `${r.ld.slice(2).replace(/-/g, ".")} 상장` : ""].filter(Boolean).map(esc).join(" · ");
+  const sub = (r) => [r.ind, has(r.age) ? `대표 ${r.age}세` : "", r.reg, r.ld && r.ld >= YEAR_AGO ? `${r.ld.slice(2).replace(/-/g, ".")} 상장` : ""].filter(Boolean).map(esc).join(" · ") +
+    (finOn() && r.fk ? `<span class="fin-tags">${esc(finTags(r))}</span>` : "");
 
   // ── 즐겨찾기: 이 기기 브라우저에만 저장 (저장소·공개 페이지에는 올리지 않음) ──
   const FAV = new Set((() => { try { const v = JSON.parse(store.get("fav") || "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } })());
@@ -51,7 +52,15 @@
   $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
   // ── 상장사: 필터 상태 ──
-  const F = { q: "", market: "", flags: new Set(), regs: new Set(), rev: NaN, cash: NaN, cap: NaN };
+  const F = { q: "", market: "", flags: new Set(), regs: new Set(), fins: new Set(), rev: NaN, cash: NaN, cap: NaN };
+  // 금융상품 (공시 주석에서 찾은 보유 내역): fk = {종류: [억원, 기준일]}
+  const FIN_KINDS = ["ELS", "ELB", "DLS", "DLB", "발행어음", "IMA", "RP", "MMF", "MMW", "CMA", "랩", "신탁"];
+  const FIN_MAIN = ["ELS", "ELB", "DLS", "DLB", "발행어음", "IMA"];
+  const finSel = () => (F.fins.size ? [...F.fins] : FIN_KINDS);
+  const finSum = (r) => { if (!r.fk) return null; const v = finSel().reduce((a, k) => a + (r.fk[k] ? r.fk[k][0] : 0), 0); return v > 0 ? Math.round(v * 10) / 10 : null; };
+  const eokTxt = (v) => (v >= 1 ? `${fmt(v, v < 100 ? 1 : 0)}억` : `${fmt(v, 2)}억`);
+  const finOn = () => F.fins.size > 0 || sortKey === "fin";
+  const finTags = (r) => (r.fk ? finSel().filter((k) => r.fk[k]).map((k) => `${k} ${eokTxt(r.fk[k][0])}`).join(" · ") : "");
   const FLAG = {
     mz: (r) => !!r.mz, ri: (r) => !!r.ri, tq: (r) => !!r.tq,
     age: (r) => r.age >= 60, bond: (r) => r.bond > 0, chg: (r) => r.chg > 0,
@@ -89,7 +98,27 @@
     $("#f-reg-v").textContent = !regs.length ? "전체" : regs.length <= 3 ? regs.join("·") : `${regs.length}곳`;
     $("#f-reg").classList.toggle("on", regs.length > 0);
     $$("#f-reg-pop button[data-reg]").forEach((b) => b.setAttribute("aria-pressed", String(F.regs.has(b.dataset.reg))));
+    const fins = [...F.fins];
+    $("#f-fin-v").textContent = !fins.length ? "전체" : fins.length <= 3 ? fins.join("·") : `${fins.length}종`;
+    $("#f-fin").classList.toggle("on", fins.length > 0);
+    $$("#f-fin-pop button[data-fin]").forEach((b) => b.setAttribute("aria-pressed", String(F.fins.has(b.dataset.fin))));
   }
+  // 금융상품: 종류 여러 개 고르기 (고른 종류 중 하나라도 공시에 보유 금액이 있으면)
+  function renderFins() {
+    const cnt = {}; LISTED.forEach((r) => Object.keys(r.fk || {}).forEach((k) => (cnt[k] = (cnt[k] || 0) + 1)));
+    const area = (META.fin_regions || []).join("·");
+    $("#f-fin-pop").innerHTML = `<div class="dd-row"><button data-fall="1">전체</button><button data-fmain="1">파생결합·발행어음·IMA <small>ELS·ELB·DLS·DLB</small></button><button class="dd-done" data-close="1">완료</button></div>` +
+      FIN_KINDS.map((k) => `<button data-fin="${esc(k)}" aria-pressed="false">${esc(k)}<small>${fmt(cnt[k] || 0)}</small></button>`).join("") +
+      `<p class="dd-note">${area ? esc(area) + " 상장사(금융업·스팩 제외)의 " : ""}최근 정기보고서·사업보고서 주석 기준</p>`;
+  }
+  $("#f-fin-pop").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.close) { $("#f-fin").removeAttribute("open"); return; }
+    if (b.dataset.fall) F.fins.clear();
+    else if (b.dataset.fmain) { const all = FIN_MAIN.every((k) => F.fins.has(k)) && F.fins.size === FIN_MAIN.length; F.fins = new Set(all ? [] : FIN_MAIN); }
+    else F.fins.has(b.dataset.fin) ? F.fins.delete(b.dataset.fin) : F.fins.add(b.dataset.fin);
+    syncChips(); page = 1; renderListed();
+  });
   // 지역: 여러 곳 함께 고르기 (서울·경기 등)
   const CAPITAL = ["서울", "경기", "인천"];
   function renderRegions() {
@@ -106,9 +135,9 @@
     else F.regs.has(b.dataset.reg) ? F.regs.delete(b.dataset.reg) : F.regs.add(b.dataset.reg);
     syncChips(); page = 1; renderListed();
   });
-  document.addEventListener("click", (e) => { if (!e.target.closest("#f-reg")) $("#f-reg").removeAttribute("open"); });
+  document.addEventListener("click", (e) => { $$("details.dd[open]").forEach((d) => { if (!d.contains(e.target)) d.removeAttribute("open"); }); });
   function resetFilters() {
-    F.q = ""; F.market = ""; F.flags.clear(); F.regs.clear(); F.rev = NaN; F.cash = NaN; F.cap = NaN;
+    F.q = ""; F.market = ""; F.flags.clear(); F.regs.clear(); F.fins.clear(); F.rev = NaN; F.cash = NaN; F.cap = NaN;
     $("#q").value = ""; $("#f-rev").value = ""; $("#f-cash").value = ""; $("#f-cap").value = "";
     syncChips(); page = 1; renderListed();
   }
@@ -132,6 +161,7 @@
       if (F.q && ![r.n, r.s, r.ind, r.ceo, r.mh].some((x) => String(x || "").toLowerCase().includes(F.q))) return false;
       if (F.market && r.m !== F.market) return false;
       if (F.regs.size && !F.regs.has(r.reg)) return false;
+      if (F.fins.size && !(r.fk && [...F.fins].some((k) => r.fk[k]))) return false;
       if (!isNaN(F.rev) && !(r.rev >= F.rev)) return false;
       if (!isNaN(F.cash) && !(r.cash >= F.cash)) return false;
       if (!isNaN(F.cap) && !(r.cap >= F.cap)) return false;
@@ -143,7 +173,7 @@
   // ── 상장사: 표·카드 ──
   const SORTV = {
     n: (r) => r.n, cap: (r) => r.cap, rev: (r) => r.rev, op: (r) => r.op, cash: (r) => r.cash, dr: (r) => r.dr, mhr: (r) => r.mhr,
-    tsr: (r) => r.tsr, age: (r) => r.age, bond: (r) => r.bond, mz: (r) => (r.mz ? r.mz[0] : null), ld: (r) => r.ld,
+    tsr: (r) => r.tsr, age: (r) => r.age, bond: (r) => r.bond, mz: (r) => (r.mz ? r.mz[0] : null), ld: (r) => r.ld, fin: finSum,
   };
   const COLS = [
     { k: "n", t: "회사", cls: "l co" },
@@ -205,7 +235,9 @@
     $("#count").innerHTML = `${fmt(rows.length)}곳 · 회사를 누르면 상세 정보` +
       (sortKey !== DEFAULT_SORT || sortAsc ? ` · <button class="linkbtn" id="sort-reset">정렬 해제</button>` : "") +
       (F.flags.has("fav") ? ` · ★ 즐겨찾기는 이 기기(브라우저)에만 저장됩니다 · <button class="linkbtn" id="fav-share">다른 기기로 옮기기</button>` : "") +
-      (F.flags.has("new1y") ? " · 상장일: 금융위원회 기업기본정보(없으면 공모 공시). 코스닥→코스피 이전상장 회사는 2026-12 이전 이전상장이면 이전상장일로 나옵니다" : "");
+      (F.flags.has("new1y") ? " · 상장일: 금융위원회 기업기본정보(없으면 공모 공시). 코스닥→코스피 이전상장 회사는 2026-12 이전 이전상장이면 이전상장일로 나옵니다" : "") +
+      (finOn() ? ` · 금융상품: ${esc((META.fin_regions || []).join("·"))} 상장사 공시 주석에서 자동으로 찾은 금액(기준일은 회사마다 다름, 근거는 회사 상세)${META.fin_left ? ` · 아직 읽는 중 ${fmt(META.fin_target - META.fin_left)}/${fmt(META.fin_target)}곳` : ""}` : "") +
+      ` · <button class="linkbtn" id="csv">CSV 내려받기</button>`;
     $("#t-listed thead").innerHTML = "<tr>" + COLS.map((c) => `<th class="${c.cls || ""} ${c.k === sortKey ? "sorted" + (sortAsc ? " asc" : "") : ""}" data-k="${c.k}">${c.t}${c.u ? `<span class="u">${c.u}</span>` : ""}</th>`).join("") + "</tr>";
     $("#t-listed tbody").innerHTML = slice.map(rowHtml).join("") || `<tr><td class="l" colspan="9">조건에 맞는 회사가 없습니다</td></tr>`;
     $("#c-listed").innerHTML = slice.map(cardHtml).join("") || `<p class="note">조건에 맞는 회사가 없습니다</p>`;
@@ -235,7 +267,23 @@
   }
   $("#t-listed thead").addEventListener("click", (e) => { const k = e.target.closest("th")?.dataset.k; if (k && SORTV[k]) setSort(k, true); });
   $("#sort").addEventListener("change", (e) => setSort(e.target.value, false));
-  $("#count").addEventListener("click", (e) => { if (e.target.id === "sort-reset") setSort(DEFAULT_SORT, false); if (e.target.id === "fav-share") shareFav(); });
+  $("#count").addEventListener("click", (e) => { if (e.target.id === "sort-reset") setSort(DEFAULT_SORT, false); if (e.target.id === "fav-share") shareFav(); if (e.target.id === "csv") downloadCsv(); });
+  // 지금 보이는 목록(필터·정렬 그대로)을 CSV로 — 엑셀에서 한글이 깨지지 않게 BOM 포함
+  function downloadCsv() {
+    const get = SORTV[sortKey] || SORTV.cap;
+    const rows = filtered().sort((a, b) => { const x = get(a), y = get(b); if (!has(x) && !has(y)) return 0; if (!has(x)) return 1; if (!has(y)) return -1; const c = typeof x === "string" ? x.localeCompare(y, "ko") : x - y; return sortAsc ? c : -c; });
+    const cols = [["회사", (r) => r.n], ["종목코드", (r) => r.s], ["시장", (r) => MARKET[r.m] || r.m], ["지역", (r) => r.reg], ["업종", (r) => r.ind], ["대표", (r) => r.ceo],
+      ["시총(억원)", (r) => r.cap], ["매출(억원)", (r) => r.rev], ["영업이익(억원)", (r) => r.op], ["현금성자산(억원)", (r) => r.cash], ["부채비율(%)", (r) => r.dr],
+      ["최대주주+특관(%)", (r) => r.mhr], ["상장일", (r) => r.ld], ["메자닌 3년(건)", (r) => (r.mz ? r.mz[0] : "")], ["유상증자 3년(건)", (r) => (r.ri ? r.ri[0] : "")],
+      ["금융상품(공시 주석)", (r) => Object.entries(r.fk || {}).map(([k, [v, d]]) => `${k} ${v}억(${d || ""})`).join("; ")], ["DART 고유번호", (r) => r.c]];
+    const cell = (v) => { const t = String(v ?? ""); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const csv = "\ufeff" + [cols.map((c) => c[0]).join(","), ...rows.map((r) => cols.map((c) => cell(c[1](r))).join(","))].join("\r\n") +
+      `\r\n\r\n"출처: DART 공시, 시총 ${META.cap_date || ""} 종가(금융위원회 주식시세정보) · 공시 정리 · 투자 권유 아님"`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `corp-db_listed_${ymd(new Date())}.csv`;  // 한글 파일 이름은 일부 브라우저에서 "download"로 바뀜
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
   // 다른 기기로 옮기기: 즐겨찾기 고유번호를 붙인 링크 → 그 기기에서 열면 추가
   async function shareFav() {
     if (!FAV.size) { alert("즐겨찾기한 회사가 없습니다"); return; }
@@ -284,7 +332,34 @@
         ${sec("04", "임직원", kv([["직원 수", has(r.emp) ? `${fmt(r.emp)}명` : ""], ["1인 평균 급여", has(r.sal) ? `${fmt(r.sal)}백만원` : ""], ["평균 근속", has(r.ten) ? `${fmt(r.ten, 1)}년` : ""]]))}
         ${r.lr ? `<p class="note">최근 정기보고서: ${date8(r.lr[0])} · ${esc(r.lr[1])}</p>` : ""}
         ${sec("05", "주요사항보고서 <small>최근 3년</small>", ev ? `<div class="panel"><ul class="timeline">${ev}</ul></div>` : '<p class="note">최근 3년 CB·BW·EB·유상증자·자사주 취득 결정 없음</p>')}
+        ${(META.fin_regions || []).includes(r.reg) ? sec("06", "보유 금융상품 <small>공시 주석 · 억원</small>", `<div id="fin-sec" data-c="${esc(r.c)}"><p class="note">불러오는 중…</p></div>`) : ""}
       </div>`);
+    if ($("#fin-sec")) loadFin().then((all) => { const box = $("#fin-sec"); if (box && box.dataset.c === r.c) box.innerHTML = finHtml(r, all[r.c]); });
+  }
+
+  // 보유 금융상품: data/fin.json (회사별 보고서 목록) — 처음 열 때 한 번만 받음
+  let FIN = null;
+  const loadFin = () => (FIN ||= fetch("data/fin.json", { cache: "no-cache" }).then((x) => (x.ok ? x.json() : {})).catch(() => ({})));
+  const FIN_NOTE = "공시 주석의 표에서 상품 이름이 적힌 행만 자동으로 읽은 값입니다(규칙 기반). 같은 상품이 여러 표(연결·별도·공정가치 서열 등)에 나오면 가장 큰 값을 보여 줍니다. " +
+    "'단기금융상품'처럼 합쳐 적은 회사는 나오지 않고, 이자·수익률은 공시에 거의 없습니다. 보고서 기준일 잔액이므로 지금 보유 여부는 원문·회사에 확인하세요. IMA는 2025년 말 출시 상품이라 2026년 보고서부터 나옵니다.";
+  function finHtml(r, reps) {
+    if (!reps || !reps.length) {
+      return `<p class="note">${r.fs ? "최근 정기보고서·사업보고서 주석에서 ELS·ELB·발행어음·RP·MMF 등 상품 이름이 적힌 보유 내역을 찾지 못했습니다(합쳐 적었을 수 있음)." : "아직 읽지 않았습니다. 매일 수집 때 차례로 읽습니다."}</p>`;
+    }
+    const v = (x) => (has(x) ? eokTxt(x) : DASH);
+    return reps.map((x) => {
+      const kinds = FIN_KINDS.filter((k) => x.it && x.it[k]);
+      const body = kinds.map((k) => {
+        const it = x.it[k];
+        const ev = (it.rows || []).map(([lb, c, p]) => `<li>${esc(lb)} <span class="nw">${v(c)} / ${v(p)}</span></li>`).join("");
+        return `<tr><td class="l nw"><b>${esc(k)}</b>${it.brokers && it.brokers.length ? `<span class="sub">${esc(it.brokers.join(", "))}</span>` : ""}</td><td class="nw">${v(it.cur)}</td><td class="nw">${v(it.prior)}</td>
+          <td class="l"><span class="sub">${esc(it.title.length > 80 ? "…" + it.title.slice(-80) : it.title)}</span><ul class="fin-ev">${ev}</ul></td></tr>`;
+      }).join("");
+      const mn = Object.entries(x.mn || {}).map(([k, t]) => `<li><b>${esc(k)}</b> 본문 언급(금액 없음): …${esc(t)}…</li>`).join("");
+      return `<div class="panel lk-panel fin-rep"><p class="fin-head"><b>${esc(x.base || "")} 기준</b> · ${esc(x.nm || "")} <a href="${dartLink(x.rc)}" target="_blank" rel="noopener">원문 ↗</a></p>
+        ${body ? `<table class="lk"><thead><tr><th class="l">상품</th><th>당기(말)</th><th>전기(말)</th><th class="l">근거 <span class="u">표 제목 · 행 (당기 / 전기)</span></th></tr></thead><tbody>${body}</tbody></table>` : ""}
+        ${mn ? `<ul class="fin-mn">${mn}</ul>` : ""}</div>`;
+    }).join("") + `<p class="note">${FIN_NOTE}</p>`;
   }
 
   // ── 공모 ──
@@ -580,7 +655,7 @@
         if (add.length && confirm(`즐겨찾기 ${add.length}곳을 이 기기에 추가할까요?`)) { add.forEach((c) => FAV.add(c)); saveFav(); F.flags.add("fav"); }
         t = "listed";
       }
-      renderRegions(); syncChips(); renderListed(); renderIpo(); renderLock();
+      renderRegions(); renderFins(); syncChips(); renderListed(); renderIpo(); renderLock();
       showTab(["ipo", "lock"].includes(t) ? t : "listed");
     })
     .catch(() => { $("#meta").textContent = "데이터를 불러오지 못했습니다"; });
