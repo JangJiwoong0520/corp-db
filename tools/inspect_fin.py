@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "collector"))
 import fin as FN  # noqa: E402
 from dart import Dart  # noqa: E402
 
-DOCS = ["20260706000276", "20260312001224", "20261116001883", "20261116001529", "20260313001195"]
+DOCS = ["20260312001224", "20261116001915", "20260312000856", "20261116001437"]
 
 
 def main() -> None:
@@ -25,17 +25,16 @@ def main() -> None:
             main_name = sorted(names, key=lambda n: ("_" in n.rsplit("/", 1)[-1], -sizes[n]))[0]
             doc = zf.read(main_name).decode("utf-8", "replace")
         print(f"\n■ {rc} 파일 {[(n, sizes[n] // 1000) for n in names]} 본문 {main_name}")
-        titles = [(m.start(), FN.text(m.group(1))) for m in re.finditer(r"(?is)<TITLE[^>]*>(.*?)</TITLE>", doc)]
-        for pos, t in titles:
-            if re.search(r"재무|주석|자금|투자자", t):
-                print(f"  [{pos:>9,}] {t[:60]}")
+        marks = FN.sections(doc)
+        print("  구역 표시:", [(p, md, t[:20]) for p, md, t in marks if re.search(r"재무제표|자금의|^[IVX]+\.", t)][:14])
+        print("  scan:", {k: (v["cur"], v["prior"]) for k, v in FN.compact(FN.scan(doc))["it"].items()})
         for m in re.finditer(r"(?is)<TABLE[^>]*>.*?</TABLE>", doc):
             pre = doc[max(0, m.start() - 1500):m.start()]
             items = FN.table_items(pre, m.group(0))
             if not items:
                 continue
-            sec = next((t for p, t in reversed(titles) if p < m.start()), "")
-            print(f"  · @{m.start():,} 절「{sec[:30]}」 제목「{FN.title(pre)[-70:]}」")
+            last = next(((md, t) for p, md, t in reversed(marks) if p < m.start()), (None, ""))
+            print(f"  · @{m.start():,} 구역 {last[0]} 읽음 {FN._allowed(marks, m.start())} 절「{last[1][:30]}」 제목「{FN.title(pre)[-60:]}」")
             for it in items[:4]:
                 print(f"      {it['k']} | {it['label'][:60]} | {it['cur']} | {it['prior']}")
 
