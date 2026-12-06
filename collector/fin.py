@@ -272,13 +272,16 @@ def title(pre: str) -> str:
     return t[-110:].strip()
 
 
-# 정기보고서 목차(TITLE): 「III. 재무에 관한 사항」의 '3. 연결재무제표 주석' / '5. 재무제표 주석' / '7-2. 증권의 발행을 통해 조달된 자금의 사용실적'
-# (2026-12-06 실제 사업보고서·분기보고서로 확인). 연결 주석에는 금융 자회사(증권·캐피탈·보험)의 영업 자산이 섞이므로
-# 회사 자체 자금은 별도(재무제표 주석)와 미사용자금 운용내역에서만 읽는다.
+# 정기보고서 목차(TITLE): 「III. 재무에 관한 사항」의 '3. 연결재무제표 주석' / '5. 재무제표 주석' / '7-2. 증권의 발행을 통해 조달된
+# 자금의 사용실적' / '8. 기타 재무에 관한 사항'(공정가치평가 내역) (2026-12-06 실제 사업보고서·분기보고서로 확인).
+# 금융업을 함께 하는 그룹(목차에 '(금융업)…' 절이 있음: 증권·보험·캐피탈 자회사)은 연결 주석·기타 재무에 자회사 영업 자산이
+# 수조 원 섞이므로 별도 주석과 미사용자금 운용내역만 읽는다. 그 밖의 회사는 연결 주석·기타 재무도 읽는다.
 _T_CONS = re.compile(r"^\d+\.연결재무제표주석")
 _T_SEP = re.compile(r"^\d+\.재무제표주석")
 _T_FUND = re.compile(r"^\d+(?:-\d+)?\.증권의발행을통해?조달된자금의사용")
-_T_OFF = re.compile(r"^\d+\.(?:연결)?재무제표$|^\d+\.배당에관한|^\d+\.증권의발행을통한|^\d+\.기타재무에관한|^[IVX]+\.")
+_T_ETC = re.compile(r"^\d+\.기타재무에관한")
+_T_OFF = re.compile(r"^\d+\.(?:연결)?재무제표$|^\d+\.배당에관한|^\d+\.증권의발행을통한|^[IVX]+\.")
+BASIS = {"별도": "별도 주석", "연결": "연결 주석", "기타": "기타 재무(공정가치)", "자금": "미사용자금 운용내역", None: ""}
 _SUB_SKIP = re.compile(r"퇴직|사외\s*적립|종업원\s*급여|특수\s*관계|금융업")
 
 
@@ -294,21 +297,35 @@ def sections(doc: str) -> list[tuple[int, str | None, str]]:
             mode = "별도"
         elif _T_FUND.match(tn):
             mode = "자금"
+        elif _T_ETC.match(tn):
+            mode = "기타"
         elif _T_OFF.match(tn):
             mode = None
         marks.append((m.start(), mode, t))
     return marks
 
 
-def _allowed(marks: list, pos: int) -> bool:
-    if not any(md in ("별도", "연결") for _, md, _ in marks):
-        return True  # 목차를 못 찾은 원문은 표 제목 규칙만으로 판단
-    last = None
+def fin_business(marks: list) -> bool:
+    """금융업을 함께 하는 그룹인지 (목차에 '(금융업)사업의 개요' 같은 절)"""
+    return any("(금융업)" in re.sub(r"\s+", "", t) for _, _, t in marks)
+
+
+def _mode(marks: list, pos: int) -> tuple[str | None, str]:
+    last = (None, "")
     for p, md, t in marks:
         if p > pos:
             break
         last = (md, t)
-    if not last or last[0] not in ("별도", "자금"):
+    return last
+
+
+def _allowed(marks: list, pos: int, finbiz: bool | None = None) -> bool:
+    if not any(md in ("별도", "연결") for _, md, _ in marks):
+        return True  # 목차를 못 찾은 원문은 표 제목 규칙만으로 판단
+    if finbiz is None:
+        finbiz = fin_business(marks)
+    last = _mode(marks, pos)
+    if last[0] not in (("별도", "자금") if finbiz else ("별도", "자금", "연결", "기타")):
         return False
     sub = last[1]
     if _SUB_SKIP.search(sub):  # 퇴직급여(사외적립자산)·특수관계자 주석
@@ -317,25 +334,32 @@ def _allowed(marks: list, pos: int) -> bool:
 
 
 def scan(doc: str) -> dict:
-    """원문 전체 → 종류별 대표 금액과 근거 (별도 재무제표 주석·미사용자금 운용내역만).
+    """원문 전체 → 종류별 대표 금액과 근거 (금융업 그룹은 별도 주석·미사용자금만, 그 밖은 연결·기타 재무도).
     대표 금액 = 같은 표 안 같은 종류 행의 합, 여러 표(공정가치 서열·미사용자금 등 중복) 중 가장 큰 값."""
     best: dict[str, dict] = {}
     mentions: dict[str, str] = {}
     marks = sections(doc)
+    finbiz = fin_business(marks)
     for m in re.finditer(r"(?is)<TABLE[^>]*>.*?</TABLE>", doc):
-        if not _allowed(marks, m.start()):
+        if not _allowed(marks, m.start(), finbiz):
             continue
+        basis = _mode(marks, m.start())[0]
         pre = doc[max(0, m.start() - 1500):m.start()]
         items = table_items(pre, m.group(0))
         by: dict[str, list[dict]] = {}
+        seen = set()
         for it in items:
             if it["cur"] is None and it["prior"] is None:
                 continue
+            key = (it["k"], it["label"], it["cur"], it["prior"])
+            if key in seen:  # 같은 표에 이름·금액이 똑같은 행이 되풀이되면 한 번만
+                continue
+            seen.add(key)
             by.setdefault(it["k"], []).append(it)
         for k, its in by.items():
             cur = sum(i["cur"] for i in its if i["cur"])
             prior = sum(i["prior"] for i in its if i["prior"])
-            rec = {"cur": cur or None, "prior": prior or None, "title": title(pre),
+            rec = {"cur": cur or None, "prior": prior or None, "title": title(pre), "basis": BASIS.get(basis, ""),
                    "rows": [[i["label"], i["cur"], i["prior"]] for i in its][:8],
                    "brokers": sorted({b for i in its for b in i["brokers"]})}
             old = best.get(k)
@@ -344,7 +368,7 @@ def scan(doc: str) -> dict:
     body = re.sub(r"(?is)<TABLE[^>]*>.*?</TABLE>", " ", doc)
     if any(md in ("별도", "연결") for _, md, _ in marks):  # 본문 언급도 읽는 구역에서만
         bounds = [p for p, _, _ in marks] + [len(doc)]
-        keep = [doc[p:bounds[i + 1]] for i, (p, md, t) in enumerate(marks) if md in ("별도", "자금") and _allowed(marks, p)]
+        keep = [doc[p:bounds[i + 1]] for i, (p, md, t) in enumerate(marks) if _allowed(marks, p, finbiz)]
         body = re.sub(r"(?is)<TABLE[^>]*>.*?</TABLE>", " ", " ".join(keep))
     flat = text(body)
     for mm in ANY.finditer(flat):
@@ -379,6 +403,6 @@ def compact(res: dict) -> dict:
     """scan() 결과를 저장용으로 줄임: 금액은 억원"""
     it = {}
     for k, v in res["items"].items():
-        it[k] = {"cur": eok(v["cur"]), "prior": eok(v["prior"]), "title": v["title"][-110:],
+        it[k] = {"cur": eok(v["cur"]), "prior": eok(v["prior"]), "title": v["title"][-110:], "basis": v.get("basis", ""),
                  "rows": [[lb[:80], eok(c), eok(p)] for lb, c, p in v["rows"][:6]], "brokers": v["brokers"]}
     return {"it": it, "mn": {k: s[:260] for k, s in res["mentions"].items()}}

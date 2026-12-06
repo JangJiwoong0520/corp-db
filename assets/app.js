@@ -341,6 +341,7 @@
   let FIN = null;
   const loadFin = () => (FIN ||= fetch("data/fin.json", { cache: "no-cache" }).then((x) => (x.ok ? x.json() : {})).catch(() => ({})));
   const FIN_NOTE = "공시 주석의 표에서 상품 이름이 적힌 행만 자동으로 읽은 값입니다(규칙 기반). 같은 상품이 여러 표(연결·별도·공정가치 서열 등)에 나오면 가장 큰 값을 보여 줍니다. " +
+    "증권·보험·캐피탈 등 금융업을 함께 하는 그룹은 자회사 영업 자산이 섞이지 않도록 별도 주석과 미사용자금 운용내역만 읽고, 퇴직연금 사외적립자산·특수관계자 거래는 넣지 않습니다. " +
     "'단기금융상품'처럼 합쳐 적은 회사는 나오지 않고, 이자·수익률은 공시에 거의 없습니다. 보고서 기준일 잔액이므로 지금 보유 여부는 원문·회사에 확인하세요. IMA는 2025년 말 출시 상품이라 2026년 보고서부터 나옵니다.";
   function finHtml(r, reps) {
     if (!reps || !reps.length) {
@@ -353,7 +354,7 @@
         const it = x.it[k];
         const ev = (it.rows || []).map(([lb, c, p]) => `<li>${esc(lb)} <span class="nw">${v(c)} / ${v(p)}</span></li>`).join("");
         return `<tr><td class="l nw"><b>${esc(k)}</b>${it.brokers && it.brokers.length ? `<span class="sub">${esc(it.brokers.join(", "))}</span>` : ""}</td><td class="nw">${v(it.cur)}</td><td class="nw">${v(it.prior)}</td>
-          <td class="l"><span class="sub">${esc(it.title.length > 80 ? "…" + it.title.slice(-80) : it.title)}</span><ul class="fin-ev">${ev}</ul></td></tr>`;
+          <td class="l"><span class="sub">${it.basis ? `<b>${esc(it.basis)}</b> · ` : ""}${esc(it.title.length > 80 ? "…" + it.title.slice(-80) : it.title)}</span><ul class="fin-ev">${ev}</ul></td></tr>`;
       }).join("");
       const mn = Object.entries(x.mn || {}).map(([k, t]) => `<li><b>${esc(k)}</b> 본문 언급(금액 없음): …${esc(t)}…</li>`).join("");
       return `<div class="panel lk-panel fin-rep"><p class="fin-head"><b>${esc(x.base || "")} 기준</b> · ${esc(x.nm || "")} <a href="${dartLink(x.rc)}" target="_blank" rel="noopener">원문 ↗</a></p>
