@@ -34,6 +34,8 @@ class FinTest(unittest.TestCase):
         self.assertIsNone(FN.kind("신탁계약에 의한 취득"))
         self.assertIsNone(FN.kind("RP2D 결정"))
         self.assertIsNone(FN.kind("CORPORATION"))
+        self.assertIsNone(FN.kind("장기금융상품 가상물류㈜ 정기예금 지급보증 예금담보(DLS)"))  # 회사 이름 약자
+        self.assertEqual(FN.kind("가상[Balance] ELB 128"), "ELB")
 
     def test_fvpl_book_value_current_and_prior(self):
         it = one(FVPL)["it"]

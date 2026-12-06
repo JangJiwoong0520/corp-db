@@ -296,6 +296,22 @@ class BuildTest(unittest.TestCase):
         one = next(r for r in build.load("listed.json", []) if r["c"] == "90000001")
         self.assertEqual(one["fk"], {"ELB": [20.5, "2025-12-31"], "DLS": [9.9, "2025-12-31"]})  # 이제 사업보고서 값
         # 읽는 규칙이 바뀌면(버전) 예전 결과는 바로 숨기고 먼저 다시 읽음
+        # 작은 규칙 수정(FIN_MINOR): 다시 읽는 동안에도 예전 결과는 계속 보여 줌
+        b.cos["90000001"]["_fin"]["m"] = build.FIN_MINOR - 1
+        b.fin_max = 0
+        b.scan_fin()
+        b.outputs()
+        self.assertIn("fk", next(r for r in build.load("listed.json", []) if r["c"] == "90000001"))
+        b.fin_max = None
+        b.d.read = []
+        b.scan_fin()
+        self.assertEqual(sorted(b.d.read), ["a1", "q2"])
+        self.assertEqual(b.cos["90000001"]["_fin"]["m"], build.FIN_MINOR)
+        # 몇 년 전 보고서의 정정본을 최근에 내도 '최근 정기보고서'로 보지 않음
+        b.cos["90000001"]["lr"] = ["20270301", "[기재정정]사업보고서 (2022.12)", "old"]
+        self.assertEqual([x[2] for x in b.fin_reports(b.cos["90000001"])], ["a1"])
+        self.assertLess(build.report_key(["20270301", "[기재정정]사업보고서 (2022.12)", "x"]), build.report_key(["20260315", "사업보고서 (2025.12)", "y"]))
+        b.cos["90000001"]["lr"] = ["20270215", "분기보고서 (2026.12)", "q2"]
         b.cos["90000001"]["_fin"]["v"] = build.FIN_VERSION - 1
         b.fin_max = 0
         b.scan_fin()

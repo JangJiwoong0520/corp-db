@@ -32,7 +32,8 @@ _TYPE_RX = [(c, n, re.compile(rf"(?<![A-Za-z])(?:{rx})(?![A-Za-z0-9])", re.I)) f
 ANY = re.compile("|".join(f"(?:{rx.pattern})" for _, _, rx in _TYPE_RX), re.I)
 
 # 자기주식 신탁계약 등 금융상품이 아닌 '신탁'
-NOT_PRODUCT = re.compile(r"자기\s*주식|자사주|신탁\s*계약에\s*의한|수탁자\s*보유|담보신탁|토지신탁|부동산\s*신탁|임상|RP2D", re.I)
+NOT_PRODUCT = re.compile(r"자기\s*주식|자사주|신탁\s*계약에\s*의한|수탁자\s*보유|담보신탁|토지신탁|부동산\s*신탁|임상|RP2D|"
+                         r"담보\s*\(\s*[A-Za-z]+\s*\)", re.I)  # '예금담보(DLS)' — 회사 이름 약자(두산로지스틱스솔루션 등)
 
 FIN_CTX = re.compile(r"금융\s*자산|금융\s*상품|현금\s*및\s*현금성|현금성\s*자산|운용\s*내역|공정\s*가치|예\s*금|투자\s*자산|유가\s*증권|단기\s*투자|매도\s*가능|상각후\s*원가")
 BAD_CTX = re.compile(r"약정|담보|차입|대출|보증|주식\s*소유|주주|연구\s*개발|소송|임원|특수\s*관계|자기\s*주식|퇴직|사외\s*적립|종업원\s*급여")

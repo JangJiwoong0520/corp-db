@@ -37,6 +37,7 @@ CI_VERSION = 2  # 금융위원회 기업기본정보에서 받는 항목 버전 
 DOC_VERSION = 3  # 공모 원문에서 읽는 항목 버전 (1: 수요예측·보호예수·기관 확약·상장일, 2: 표 모양 두 가지·확약 표, 3: TE 칸·누적 유통표·구분 이름)
 LOCK_KEEP_DAYS = 3 * 365 + 60  # 상장한 공모 회사는 보호예수(최대 3년) 동안 남겨 둠
 FIN_REGIONS = ("서울", "경기")  # 금융상품 주석 탐색 지역 (사용자 결정 2026-12-06: 서울+경기 상장사 먼저)
+FIN_MINOR = 1  # 작은 규칙 수정 — 올리면 다시 읽되, 다시 읽기 전까지는 예전 결과를 계속 보여 줌
 FIN_VERSION = 4  # 금융상품 읽는 규칙 버전 — 올리면 모두 다시 읽음 (2: 별도 주석·미사용자금만, 3: 금융업 없는 그룹은 연결·기타 재무도, 4: 확정급여 주석 제외 보강)
 LOCK_VERSION = 3  # 지난 공모 판정 규칙 버전 — 올라가면 해당 판정만 한 번 다시 봄
 # (2: 수요예측 낱말 없이도 IPO → "no" 다시, 3: 비상장 때 공모 건너뛰기·상장일 오타 → "old" 다시)
@@ -101,6 +102,12 @@ def release_events(r: dict, lst: str | None) -> list[list] | None:
     return sorted(out) or None
 
 
+def report_key(v: list) -> tuple:
+    """정기보고서 [접수일, 보고서명, 접수번호] 비교: 보고 기간이 최근인 것 → 늦게 낸 것
+    (몇 년 전 보고서의 [기재정정]을 요즘 내도 '최근 보고서'가 되지 않게)"""
+    return (FN.base_date(v[1]) or "", v[0], v[2])
+
+
 def days_since(iso: str | None, today: dt.date) -> int:
     if not iso:
         return 10**6
@@ -156,8 +163,9 @@ class Builder:
                         continue
                     rec = seen.setdefault(r["corp_code"], {"n": r.get("corp_name", ""), "s": r["stock_code"], "m": cls})
                     per = P.report_period(r.get("report_nm", ""))
-                    if per and (not rec.get("lr") or r["rcept_dt"] >= rec["lr"][0]):
-                        rec["lr"] = [r["rcept_dt"], r.get("report_nm", ""), r["rcept_no"]]
+                    cand = [r["rcept_dt"], r.get("report_nm", ""), r["rcept_no"]]
+                    if per and (not rec.get("lr") or report_key(cand) >= report_key(rec["lr"])):
+                        rec["lr"] = cand
                         rec["_lrp"] = list(per)
         if len(seen) < 1000:  # 이상하게 적으면 덮어쓰지 않음
             log(f"- ⚠️ 상장사 목록이 {len(seen)}곳뿐이라 갱신하지 않았습니다")
@@ -581,8 +589,9 @@ class Builder:
         for a, b in windows(self.today - dt.timedelta(days=430), self.today):
             for r in self.d.search(a, b, pblntf_ty="A", pblntf_detail_ty="A001"):
                 c = r.get("corp_code")
-                if c in self.cos and "사업보고서" in r.get("report_nm", "") and (c not in found or r["rcept_no"] > found[c][2]):
-                    found[c] = [r["rcept_dt"], r.get("report_nm", ""), r["rcept_no"]]
+                v = [r["rcept_dt"], r.get("report_nm", ""), r["rcept_no"]]
+                if c in self.cos and "사업보고서" in v[1] and (c not in found or report_key(v) > report_key(found[c])):
+                    found[c] = v
         for c, v in found.items():
             self.cos[c]["_ar"] = v
         self.state["ar_scan"] = self.today.isoformat()
@@ -601,8 +610,11 @@ class Builder:
 
     @staticmethod
     def fin_reports(r: dict) -> list[list]:
+        lr, ar = r.get("lr"), r.get("_ar")
+        if lr and ar and report_key(lr) < report_key(ar):
+            lr = None  # 예전 기간 보고서의 정정본은 '최근 정기보고서'가 아님
         out = []
-        for v in (r.get("lr"), r.get("_ar")):
+        for v in (lr, ar):
             if v and v[2] not in [x[2] for x in out]:
                 out.append(v)
         return out
@@ -611,14 +623,15 @@ class Builder:
         f = r.get("_fin") or {}
         if f.get("err") == self.today.isoformat():
             return False
-        return f.get("v") != FIN_VERSION or set((f.get("res") or {})) != {x[2] for x in self.fin_reports(r)}
+        return f.get("v") != FIN_VERSION or f.get("m") != FIN_MINOR or set((f.get("res") or {})) != {x[2] for x in self.fin_reports(r)}
 
     def scan_fin(self) -> None:
         self.annual_reports()
         targets = self.fin_targets()
         todo = [c for c in targets if self.fin_due(self.cos[c])]
         # 아직 지금 규칙으로 읽지 않은 회사(처음·예전 규칙) 먼저, 그다음 새 보고서 — 각각 현금 많은 순
-        todo.sort(key=lambda c: ((self.cos[c].get("_fin") or {}).get("v") == FIN_VERSION, -(self.cos[c].get("cash") or 0)))
+        todo.sort(key=lambda c: ((self.cos[c].get("_fin") or {}).get("v") == FIN_VERSION, (self.cos[c].get("_fin") or {}).get("m") == FIN_MINOR,
+                                 -(self.cos[c].get("cash") or 0)))
         done = 0
         for c in todo:
             if self.fin_max is not None and done >= self.fin_max:
@@ -641,6 +654,11 @@ class Builder:
         f = f or {"v": FIN_VERSION, "res": {}}
         want = self.fin_reports(r)
         res = {k: v for k, v in (f.get("res") or {}).items() if k in {x[2] for x in want}}
+        if f.get("m") != FIN_MINOR:
+            res = {}  # 작은 규칙 수정: 원문을 다시 읽음 (그동안 화면에는 예전 결과)
+            todo_all = True
+        else:
+            todo_all = False
         for dt_, nm, rc in want:
             if rc in res:
                 continue
@@ -650,7 +668,10 @@ class Builder:
                 f["err"] = self.today.isoformat()  # 오늘은 건너뛰고 다음 실행 때 다시
                 break
             res[rc] = {"nm": nm, "base": FN.base_date(nm), **FN.compact(FN.scan(doc))}
+        if todo_all and len(res) < len(want):  # 도중에 실패하면 예전 결과를 남겨 둠
+            return
         f["res"] = res
+        f["m"] = FIN_MINOR
         r["_fin"] = f
 
     def fin_rows(self, c: str) -> list[dict]:
