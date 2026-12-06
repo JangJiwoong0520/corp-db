@@ -256,8 +256,11 @@ def _between(pre: str) -> str:
 
 
 def _last_sentence(t: str) -> str:
+    """제목 마지막 문장 — '전기말'처럼 짧으면 그 앞 문장도 붙임"""
     segs = [x.strip() for x in re.split(r"(?<=니다)\.|(?<=[다음])\.\s", t) if x.strip()]
-    return segs[-1] if segs else t
+    if not segs:
+        return t
+    return " ".join(segs[-2:]) if len(segs[-1]) < 15 else segs[-1]
 
 
 def title(pre: str) -> str:
@@ -282,7 +285,7 @@ _T_FUND = re.compile(r"^\d+(?:-\d+)?\.증권의발행을통해?조달된자금�
 _T_ETC = re.compile(r"^\d+\.기타재무에관한")
 _T_OFF = re.compile(r"^\d+\.(?:연결)?재무제표$|^\d+\.배당에관한|^\d+\.증권의발행을통한|^[IVX]+\.")
 BASIS = {"별도": "별도 주석", "연결": "연결 주석", "기타": "기타 재무(공정가치)", "자금": "미사용자금 운용내역", None: ""}
-_SUB_SKIP = re.compile(r"퇴직|사외\s*적립|종업원\s*급여|특수\s*관계|금융업")
+_SUB_SKIP = re.compile(r"퇴직|사외\s*적립|종업원\s*급여|확정\s*급여|급여\s*제도|특수\s*관계|금융업")
 
 
 def sections(doc: str) -> list[tuple[int, str | None, str]]:
