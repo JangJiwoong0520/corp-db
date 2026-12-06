@@ -7,6 +7,9 @@
  4. 공모 진행: 증권신고서(지분증권) 제출 비상장사 (list.json C001, estkRs)                  (매일)
  5. 회사별 상세: 기업개황, 현금, 최대주주, 임원(대표 나이), 주식총수, 직원, 회사채, 배당, 감사인,
     최대주주 변동, 이벤트 금액 — 오래된 것부터 예산만큼
+ 6. 지난 3년 공모 기업 보호예수 (원문, 남는 시간에 이어서)
+ 7. 금융상품 주석: 서울·경기 상장사의 최근 정기보고서·사업보고서 원문에서 ELS·ELB·발행어음·IMA·RP·MMF 등
+    보유 내역 (새 보고서가 나올 때만 다시 읽음, 남는 시간에 이어서)
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 
+import fin as FN
 import parse as P
 from corpinfo import CorpInfo, CorpInfoError
 from dart import BudgetExceeded, Dart, DartError, windows
@@ -32,6 +36,8 @@ COMPANY_VERSION = 2  # 기업개황에서 받는 항목 버전 (2: 홈페이지�
 CI_VERSION = 2  # 금융위원회 기업기본정보에서 받는 항목 버전 (2: 상장일 추가)
 DOC_VERSION = 3  # 공모 원문에서 읽는 항목 버전 (1: 수요예측·보호예수·기관 확약·상장일, 2: 표 모양 두 가지·확약 표, 3: TE 칸·누적 유통표·구분 이름)
 LOCK_KEEP_DAYS = 3 * 365 + 60  # 상장한 공모 회사는 보호예수(최대 3년) 동안 남겨 둠
+FIN_REGIONS = ("서울", "경기")  # 금융상품 주석 탐색 지역 (사용자 결정 2026-12-06: 서울+경기 상장사 먼저)
+FIN_VERSION = 1  # 금융상품 읽는 규칙 버전 — 올리면 모두 다시 읽음
 LOCK_VERSION = 3  # 지난 공모 판정 규칙 버전 — 올라가면 해당 판정만 한 번 다시 봄
 # (2: 수요예측 낱말 없이도 IPO → "no" 다시, 3: 비상장 때 공모 건너뛰기·상장일 오타 → "old" 다시)
 
@@ -118,6 +124,7 @@ class Builder:
         self.lock: dict = load("lockup_state.json", {})  # 지난 3년 공모 기업 보호예수 (cand: 후보, cos: 확인 결과, win: 조회한 분기)
         self.deadline: float | None = None
         self.mc: MarketCap | None = None
+        self.fin_max: int | None = None  # 시험 실행용: 이번에 읽을 회사 수 상한
 
     # 0. 시가총액 (공공데이터포털, DART 호출 아님)
     def market_caps(self) -> None:
@@ -565,6 +572,92 @@ class Builder:
                 self.events[k] = v[:3] + [amounts[k]]
 
     # 출력
+    # 7. 금융상품 주석
+    def annual_reports(self) -> None:
+        """사업보고서 접수번호 (주 1회, 시장 전체 목록에서 한 번에 — 회사마다 부르지 않음)"""
+        if days_since(self.state.get("ar_scan"), self.today) < 7:
+            return
+        found: dict[str, list] = {}
+        for a, b in windows(self.today - dt.timedelta(days=430), self.today):
+            for r in self.d.search(a, b, pblntf_ty="A", pblntf_detail_ty="A001"):
+                c = r.get("corp_code")
+                if c in self.cos and "사업보고서" in r.get("report_nm", "") and (c not in found or r["rcept_no"] > found[c][2]):
+                    found[c] = [r["rcept_dt"], r.get("report_nm", ""), r["rcept_no"]]
+        for c, v in found.items():
+            self.cos[c]["_ar"] = v
+        self.state["ar_scan"] = self.today.isoformat()
+
+    def fin_targets(self) -> list[str]:
+        out = []
+        for c in self.active():
+            r = self.cos[c]
+            n = r.get("n") or ""
+            if r.get("reg") not in FIN_REGIONS or "스팩" in n or "기업인수목적" in n:
+                continue
+            if str(r.get("ind_code") or "").startswith(("64", "65", "66")):  # 금융업은 상품 보유가 본업이라 제외
+                continue
+            out.append(c)
+        return out
+
+    @staticmethod
+    def fin_reports(r: dict) -> list[list]:
+        out = []
+        for v in (r.get("lr"), r.get("_ar")):
+            if v and v[2] not in [x[2] for x in out]:
+                out.append(v)
+        return out
+
+    def fin_due(self, r: dict) -> bool:
+        f = r.get("_fin") or {}
+        if f.get("err") == self.today.isoformat():
+            return False
+        return f.get("v") != FIN_VERSION or set((f.get("res") or {})) != {x[2] for x in self.fin_reports(r)}
+
+    def scan_fin(self) -> None:
+        self.annual_reports()
+        targets = self.fin_targets()
+        todo = [c for c in targets if self.fin_due(self.cos[c])]
+        todo.sort(key=lambda c: (bool(self.cos[c].get("_fin")), -(self.cos[c].get("cash") or 0)))  # 처음 읽는 회사, 현금 많은 순
+        done = 0
+        for c in todo:
+            if self.fin_max is not None and done >= self.fin_max:
+                break
+            if self.deadline and time.time() > self.deadline:
+                raise TimeUp()
+            self.fin_one(c)
+            done += 1
+            if done % 25 == 0:
+                self.save_all()
+            if done % 200 == 0:
+                log(f"  진행 {done:,}/{len(todo):,} (DART 호출 {self.d.calls:,})")
+        left = sum(1 for c in targets if self.fin_due(self.cos[c]))
+        hit = sum(1 for c in targets if any(v.get("it") for v in ((self.cos[c].get("_fin") or {}).get("res") or {}).values()))
+        log(f"- 금융상품 주석({'·'.join(FIN_REGIONS)} 상장사 {len(targets):,}곳): 이번에 {done:,}곳 읽음, 남은 {left:,}곳, 보유 기재 {hit:,}곳")
+
+    def fin_one(self, c: str) -> None:
+        r = self.cos[c]
+        f = r.get("_fin") if (r.get("_fin") or {}).get("v") == FIN_VERSION else None
+        f = f or {"v": FIN_VERSION, "res": {}}
+        want = self.fin_reports(r)
+        res = {k: v for k, v in (f.get("res") or {}).items() if k in {x[2] for x in want}}
+        for dt_, nm, rc in want:
+            if rc in res:
+                continue
+            try:
+                doc = self.d.document_text(rc)
+            except DartError:
+                f["err"] = self.today.isoformat()  # 오늘은 건너뛰고 다음 실행 때 다시
+                break
+            res[rc] = {"nm": nm, "base": FN.base_date(nm), **FN.compact(FN.scan(doc))}
+        f["res"] = res
+        r["_fin"] = f
+
+    def fin_rows(self, c: str) -> list[dict]:
+        """화면용: 보고서별 결과 (최근 기준일 먼저), 나온 것이 있는 보고서만"""
+        res = ((self.cos[c].get("_fin") or {}).get("res")) or {}
+        rows = [{"rc": rc, **v} for rc, v in res.items() if v.get("it") or v.get("mn")]
+        return sorted(rows, key=lambda x: (x.get("base") or "", x["rc"]), reverse=True)
+
     def save_all(self) -> None:
         save("state.json", self.state)
         save("companies.json", self.cos)
@@ -581,6 +674,7 @@ class Builder:
         ipo_lst = {c: r.get("lst") for c, r in self.lock.get("cos", {}).items() if r.get("_st") == "ipo" and r.get("lst")}
         ipo_lst.update({c: r["lst"] for c, r in self.ipo.items() if r.get("listed") and r.get("lst")})
         rows = []
+        fin_out: dict[str, list] = {}
         for c in self.active():
             r = self.cos[c]
             ev = sorted(by_c.get(c, []), reverse=True)
@@ -597,9 +691,22 @@ class Builder:
             lds = {k: v for k, v in (r.get("lds") or {}).items() if k in ("Y", "K")}
             out["ld"] = P.first_listing(r.get("lds")) or ipo_lst.get(c)
             out["lds"] = lds if len(lds) > 1 else None  # 코스닥 → 코스피 이전상장처럼 두 시장 날짜가 있을 때만
+            if (r.get("_fin") or {}).get("res"):
+                out["fs"] = 1  # 금융상품 주석을 읽은 회사 (화면에서 '찾지 못함'과 '아직 안 읽음' 구분)
+            fr = self.fin_rows(c)
+            if fr:
+                fin_out[c] = fr
+                fk: dict[str, list] = {}
+                for k in FN.ORDER:  # 종류마다 그 종류가 나온 가장 최근 보고서의 당기(말) 금액과 기준일
+                    x = next((x for x in fr if k in x.get("it", {})), None)
+                    if x and x["it"][k].get("cur"):
+                        fk[k] = [x["it"][k]["cur"], x.get("base")]
+                out["fk"] = fk or None
+                out["fm"] = sorted({k for x in fr for k in x.get("mn", {})} - set(fk)) or None  # 본문에만 언급(금액 없음)
             rows.append({k: v for k, v in out.items() if v not in (None, [], "")})
         rows.sort(key=lambda x: x.get("n", ""))
         save("listed.json", rows)
+        save("fin.json", fin_out)
 
         ipo_rows = []
         for c, r in self.ipo.items():
@@ -641,6 +748,7 @@ class Builder:
         lock_rows.sort(key=lambda x: x["rel"][0][0])
         save("lockups.json", lock_rows)
 
+        fin_t = self.fin_targets()
         total = len(self.active())
         done = sum(1 for c in self.active() if self.cos[c].get("_per") == self.fy)
         save("meta.json", {
@@ -648,6 +756,8 @@ class Builder:
             "cap_date": self.state.get("cap_date"), "cap_source": CAP_SOURCE,
             "fy": self.fy, "listed": total, "detail_done": done, "ipo": len(ipo_rows), "dart_calls": self.d.calls,
             "lock_cos": len(lock_rows), "lock_cand": len(self.lock.get("cand", {})),
+            "fin_regions": list(FIN_REGIONS), "fin_target": len(fin_t), "fin_hit": sum(1 for c in fin_t if c in fin_out),
+            "fin_left": sum(1 for c in fin_t if self.fin_due(self.cos[c])),
             "lock_left": sum(1 for c in self.lock.get("cand", {}) if c not in self.ipo and self.lock.get("cos", {}).get(c, {}).get("_st") in (None, "wait")),
         })
 
@@ -664,7 +774,9 @@ def main() -> int:
     t0 = time.time()
     b.deadline = t0 + int(os.environ.get("MAX_MINUTES", "230")) * 60
     b.mc = MarketCap(gokr) if gokr else None
-    steps = [b.universe, b.market_caps, b.financials, b.scan_events, b.scan_ipo, b.details, b.backfill_lockups]
+    fm = os.environ.get("FIN_MAX", "").strip()
+    b.fin_max = int(fm) if fm.isdigit() else None
+    steps = [b.universe, b.market_caps, b.financials, b.scan_events, b.scan_ipo, b.details, b.backfill_lockups, b.scan_fin]
     for step in steps:
         try:
             step()

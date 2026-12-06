@@ -1,0 +1,88 @@
+"""금융상품 주석 읽기 (가상 원문만)."""
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "collector"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import fin as FN  # noqa: E402
+from fixtures_fin import CASH, FVPL, MENTION, NOT_PRODUCTS, PRIOR_ONLY, QUARTER_DOC, UNUSED  # noqa: E402
+
+
+def one(doc):
+    return FN.compact(FN.scan(doc))
+
+
+class FinTest(unittest.TestCase):
+    def setUp(self):
+        self._rx = FN._BROKER_RX
+        FN._BROKER_RX = re.compile("가상투자증권")  # 시험에서는 가상 증권사 이름만
+
+    def tearDown(self):
+        FN._BROKER_RX = self._rx
+
+    def test_kind(self):
+        self.assertEqual(FN.kind("주가연계파생결합사채"), "ELB")
+        self.assertEqual(FN.kind("파생결합증권(ELS)"), "ELS")
+        self.assertEqual(FN.kind("파생결합사채"), "DLB")
+        self.assertEqual(FN.kind("종합투자계좌"), "IMA")
+        self.assertEqual(FN.kind("수시RP(환매조건부채권등)"), "RP")
+        self.assertEqual(FN.kind("특정금전신탁"), "신탁")
+        self.assertIsNone(FN.kind("신탁계약에 의한 취득"))
+        self.assertIsNone(FN.kind("RP2D 결정"))
+        self.assertIsNone(FN.kind("CORPORATION"))
+
+    def test_fvpl_book_value_current_and_prior(self):
+        it = one(FVPL)["it"]
+        self.assertEqual(it["ELB"]["cur"], 30.5)  # 장부금액 3,050,000천원 (취득원가 아님)
+        self.assertIsNone(it["ELB"]["prior"])
+        self.assertEqual(it["ELB"]["brokers"], ["가상투자증권"])
+        self.assertEqual(it["DLS"]["cur"], 9.9)
+        self.assertEqual(it["DLS"]["prior"], 21.0)
+        self.assertIn("공정가치 측정 금융자산", it["ELB"]["title"])
+        self.assertNotIn("수익증권", str(it))
+
+    def test_spaced_header_and_unit_in_first_row(self):
+        it = one(CASH)["it"]
+        self.assertEqual(it["RP"]["cur"], 25.0)
+        self.assertEqual(it["RP"]["prior"], 40.0)
+        self.assertEqual(it["신탁"]["cur"], 7.0)  # MMT
+
+    def test_unused_funds_valuation_amount(self):
+        it = one(UNUSED)["it"]
+        self.assertEqual(it["발행어음"]["cur"], 80.3)  # 평가금액 5,020 + 3,010 백만원 (원금과 겹쳐 더하지 않음)
+        self.assertEqual(len(it["발행어음"]["rows"]), 2)
+        self.assertEqual(it["IMA"]["cur"], 20.0)
+
+    def test_not_products(self):
+        self.assertEqual(one(NOT_PRODUCTS), {"it": {}, "mn": {}})
+
+    def test_prior_only_table_and_inline_unit(self):
+        it = one(PRIOR_ONLY)["it"]
+        self.assertIsNone(it["MMF"]["cur"])
+        self.assertEqual(it["MMF"]["prior"], 15.0)
+
+    def test_mention_without_table(self):
+        res = one(MENTION)
+        self.assertEqual(res["it"], {})
+        self.assertIn("발행어음", res["mn"]["발행어음"])
+
+    def test_whole_document_keeps_largest_table(self):
+        res = one(QUARTER_DOC)
+        self.assertEqual(set(res["it"]), {"ELB", "DLS", "RP", "신탁", "발행어음", "IMA", "MMF"})
+        self.assertNotIn("발행어음", res["mn"])  # 표에서 금액을 찾았으면 언급 목록에는 넣지 않음
+
+    def test_base_date_and_eok(self):
+        self.assertEqual(FN.base_date("분기보고서 (2026.09)"), "2026-09-30")
+        self.assertEqual(FN.base_date("[기재정정]사업보고서 (2025.12)"), "2025-12-31")
+        self.assertEqual(FN.base_date("반기보고서 (2026.06)"), "2026-06-30")
+        self.assertIsNone(FN.base_date("사업보고서"))
+        self.assertEqual(FN.eok(15_000_000_000), 150.0)
+        self.assertEqual(FN.eok(9_000_000), 0.09)
+
+
+if __name__ == "__main__":
+    unittest.main()

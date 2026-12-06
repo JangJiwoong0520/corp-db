@@ -11,6 +11,9 @@ on:
       budget:
         description: "이번 실행 DART 호출 한도 (CRM과 하루 2만 건을 나눠 씀)"
         default: "11000"
+      fin_max:
+        description: "(시험용) 이번에 금융상품 주석을 읽을 회사 수 상한 — 비우면 제한 없음"
+        default: ""
   push:
     branches: [main]
     paths: ["index.html", "assets/**"]
@@ -42,6 +45,7 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           DART_DAILY_BUDGET: ${{ inputs.budget || '11000' }}
+          FIN_MAX: ${{ inputs.fin_max || '' }}
       - name: 수집 결과 저장
         if: github.event_name != 'push'
         run: |
