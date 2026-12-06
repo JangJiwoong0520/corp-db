@@ -14,15 +14,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: 원문 조각 저장 (공개 공시만)
+      - name: 목차·표 위치 출력 (공개 공시만)
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           DART_DAILY_BUDGET: "300"
         run: python3 -u tools/inspect_fin.py
-      - name: 임시 브랜치에 올리기
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f insp
-          git commit -q -m "(임시) 원문 조각"
-          git push
