@@ -416,6 +416,7 @@ td.co .star { position: absolute; left: 8px; top: 50%; transform: translateY(-50
 
 /* ── 금융상품 (공시 주석) ── */
 .fin-tags { display: block; margin-top: 2px; color: var(--accent); font-weight: 600; font-size: 12px; }
+.dd-h { flex-basis: 100%; margin: 6px 2px 0; color: var(--muted); font-size: 12px; font-weight: 700; }
 .dd-note { flex-basis: 100%; margin: 6px 2px 0; color: var(--faint); font-size: 11.5px; line-height: 1.4; }
 .fin-rep { margin-bottom: 10px; }
 .fin-head { margin: 0; padding: 9px 12px; border-bottom: 1px solid var(--line-2); font-size: 13px; color: var(--muted); }
@@ -435,3 +436,5 @@ body > .dd-pop { z-index: 60; }
 body.dd-sheet-open::after { content: ""; position: fixed; inset: 0; background: rgba(10, 20, 14, .28); z-index: 59; }
 .dd-pop .dd-row button { white-space: nowrap; }
 @media (max-width: 760px) { .dd-pop .dd-row small { display: none; } }
+#f-sec-pop { width: 460px; max-height: 72vh; overflow-y: auto; }
+@media (max-width: 760px) { #f-sec-pop { width: auto; max-height: 70vh; } }

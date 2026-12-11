@@ -52,7 +52,39 @@
   $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
   // ── 상장사: 필터 상태 ──
-  const F = { q: "", market: "", flags: new Set(), regs: new Set(), fins: new Set(), rev: NaN, cash: NaN, cap: NaN };
+  const F = { q: "", market: "", flags: new Set(), regs: new Set(), secs: new Set(), fins: new Set(), rev: NaN, cash: NaN, cap: NaN };
+  // 업종 묶음: 표준산업분류 기준 — DART 업종코드 앞자리 또는 금융위원회 업종명 낱말 (규칙 기반 · 참고용)
+  //  [이름, 업종코드 앞자리, 업종명 낱말] — 앞쪽(자주 찾는 업종)에 하나라도 맞으면 그 묶음, 아니면 코드 앞자리로 넓은 업종
+  const SEC_THEMES = [
+    ["반도체", ["261", "29271"], /반도체/],
+    ["디스플레이", ["2621", "29272"], /디스플레이|표시장치/],
+    ["이차전지", ["282"], /전지/],
+    ["바이오·제약", ["21", "70113"], /의약|약학/],
+    ["의료기기", ["271"], /의료용 기기|의료기기|치과용|정형외과|방사선 장치|진단 및 요법/],
+    ["화장품", ["20423"], /화장품|화장용품/],
+    ["게임", ["5821"], /게임/],
+    ["로봇", ["2928"], /로봇/],
+    ["조선", ["311"], /선박|보트/],
+    ["항공·방산", ["252", "313"], /항공기|항공우주|우주선|무기 및 총포|총포탄/],
+    ["엔터·콘텐츠", ["59", "90"], /영화|비디오물|방송 ?프로그램|오디오물|음반|공연|예술|매니저/],
+  ];
+  const SEC_BROAD = [
+    ["전자부품·전자기기", ["26"]], ["기계·장비", ["29", "27"]], ["자동차·부품", ["30"]], ["전기장비", ["28"]],
+    ["화학·플라스틱", ["20", "22"]], ["철강·금속", ["24", "25"]], ["비금속·유리", ["23"]],
+    ["소프트웨어·IT서비스", ["582", "62", "63"]], ["통신서비스", ["61"]], ["방송·출판·광고", ["60", "58", "713"]],
+    ["음식료", ["10", "11", "12"]], ["섬유·의류", ["13", "14", "15"]], ["종이·목재·인쇄", ["16", "17", "18"]],
+    ["건설", ["41", "42"]], ["부동산", ["68"]], ["도소매·유통", ["45", "46", "47"]], ["운송·물류", ["49", "50", "51", "52"]],
+    ["지주회사", ["64992"]], ["금융", ["64", "65", "66"]], ["에너지·유틸리티", ["05", "06", "07", "08", "19", "35", "36", "37", "38", "39"]],
+    ["교육", ["85"]], ["연구개발·전문서비스", ["70", "71", "72", "73", "74", "75"]], ["숙박·음식·여가", ["55", "56", "91"]],
+  ];
+  function secOf(r) {
+    const code = String(r.ind_code || ""), name = /^업종코드/.test(r.ind || "") ? "" : r.ind || "";
+    const hit = (cs) => cs.some((c) => code.startsWith(c));
+    const t = SEC_THEMES.filter(([, cs, re]) => hit(cs) || (name && re.test(name))).map((x) => x[0]);
+    if (t.length) return t;
+    const b = SEC_BROAD.find(([, cs]) => hit(cs));
+    return [b ? b[0] : "기타"];
+  }
   // 금융상품 (공시 주석에서 찾은 보유 내역): fk = {종류: [억원, 기준일]}
   const FIN_KINDS = ["ELS", "ELB", "DLS", "DLB", "발행어음", "IMA", "RP", "MMF", "MMW", "CMA", "랩", "신탁"];
   const FIN_MAIN = ["ELS", "ELB", "DLS", "DLB", "발행어음", "IMA"];
@@ -98,6 +130,10 @@
     $("#f-reg-v").textContent = !regs.length ? "전체" : regs.length <= 3 ? regs.join("·") : `${regs.length}곳`;
     $("#f-reg").classList.toggle("on", regs.length > 0);
     $$("#f-reg-pop button[data-reg]").forEach((b) => b.setAttribute("aria-pressed", String(F.regs.has(b.dataset.reg))));
+    const secs = [...F.secs];
+    $("#f-sec-v").textContent = !secs.length ? "전체" : secs.length <= 2 ? secs.join("·") : `${secs.length}개`;
+    $("#f-sec").classList.toggle("on", secs.length > 0);
+    $$("#f-sec-pop button[data-sec]").forEach((b) => b.setAttribute("aria-pressed", String(F.secs.has(b.dataset.sec))));
     const fins = [...F.fins];
     $("#f-fin-v").textContent = !fins.length ? "전체" : fins.length <= 3 ? fins.join("·") : `${fins.length}종`;
     $("#f-fin").classList.toggle("on", fins.length > 0);
@@ -135,6 +171,23 @@
     else F.regs.has(b.dataset.reg) ? F.regs.delete(b.dataset.reg) : F.regs.add(b.dataset.reg);
     syncChips(); page = 1; renderListed();
   });
+  // 업종: 여러 개 함께 고르기 (고른 묶음 중 하나라도 해당하면)
+  function renderSecs() {
+    const cnt = {}; LISTED.forEach((r) => r._sec.forEach((k) => (cnt[k] = (cnt[k] || 0) + 1)));
+    const btn = (k) => `<button data-sec="${esc(k)}" aria-pressed="false">${esc(k)}<small>${fmt(cnt[k])}</small></button>`;
+    const broad = [...SEC_BROAD.map((x) => x[0]), "기타"].filter((k) => cnt[k]).sort((a, b) => cnt[b] - cnt[a]);
+    $("#f-sec-pop").innerHTML = `<div class="dd-row"><button data-all="1">전체</button><button class="dd-done" data-close="1">완료</button></div>` +
+      `<p class="dd-h">자주 찾는 업종</p>` + SEC_THEMES.map((x) => x[0]).filter((k) => cnt[k]).map(btn).join("") +
+      `<p class="dd-h">그 밖의 업종</p>` + broad.map(btn).join("") +
+      `<p class="dd-note">표준산업분류(DART 업종코드·금융위원회 업종명) 기준으로 묶은 참고용 분류입니다. 회사가 등록한 업종 기준이라 소재·부품 회사는 화학·금속 등으로 분류돼 빠질 수 있습니다(예: 이차전지 소재).</p>`;
+  }
+  $("#f-sec-pop").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.close) { $("#f-sec").removeAttribute("open"); return; }
+    if (b.dataset.all) F.secs.clear();
+    else F.secs.has(b.dataset.sec) ? F.secs.delete(b.dataset.sec) : F.secs.add(b.dataset.sec);
+    syncChips(); page = 1; renderListed();
+  });
   // 휴대폰: 가로로 넘기는 필터 줄 안에 두면 아이폰 Safari에서 목록이 잘려 안 보임 → 열 때 body로 옮겨 화면 아래 판으로 띄움
   const PHONE = matchMedia("(max-width: 760px)");
   const popOf = (d) => $(`#${d.id}-pop`);
@@ -148,7 +201,7 @@
   });
   document.addEventListener("click", (e) => { $$("details.dd[open]").forEach((d) => { if (!d.contains(e.target) && !popOf(d).contains(e.target)) d.removeAttribute("open"); }); });
   function resetFilters() {
-    F.q = ""; F.market = ""; F.flags.clear(); F.regs.clear(); F.fins.clear(); F.rev = NaN; F.cash = NaN; F.cap = NaN;
+    F.q = ""; F.market = ""; F.flags.clear(); F.regs.clear(); F.secs.clear(); F.fins.clear(); F.rev = NaN; F.cash = NaN; F.cap = NaN;
     $("#q").value = ""; $("#f-rev").value = ""; $("#f-cash").value = ""; $("#f-cap").value = "";
     syncChips(); page = 1; renderListed();
   }
@@ -169,9 +222,10 @@
 
   function filtered() {
     return LISTED.filter((r) => {
-      if (F.q && ![r.n, r.s, r.ind, r.ceo, r.mh].some((x) => String(x || "").toLowerCase().includes(F.q))) return false;
+      if (F.q && ![r.n, r.s, r.ind, r.ceo, r.mh, r._sec.join(" ")].some((x) => String(x || "").toLowerCase().includes(F.q))) return false;
       if (F.market && r.m !== F.market) return false;
       if (F.regs.size && !F.regs.has(r.reg)) return false;
+      if (F.secs.size && !r._sec.some((k) => F.secs.has(k))) return false;
       if (F.fins.size && !(r.fk && [...F.fins].some((k) => r.fk[k]))) return false;
       if (!isNaN(F.rev) && !(r.rev >= F.rev)) return false;
       if (!isNaN(F.cash) && !(r.cash >= F.cash)) return false;
@@ -283,7 +337,7 @@
   function downloadCsv() {
     const get = SORTV[sortKey] || SORTV.cap;
     const rows = filtered().sort((a, b) => { const x = get(a), y = get(b); if (!has(x) && !has(y)) return 0; if (!has(x)) return 1; if (!has(y)) return -1; const c = typeof x === "string" ? x.localeCompare(y, "ko") : x - y; return sortAsc ? c : -c; });
-    const cols = [["회사", (r) => r.n], ["종목코드", (r) => r.s], ["시장", (r) => MARKET[r.m] || r.m], ["지역", (r) => r.reg], ["업종", (r) => r.ind], ["대표", (r) => r.ceo],
+    const cols = [["회사", (r) => r.n], ["종목코드", (r) => r.s], ["시장", (r) => MARKET[r.m] || r.m], ["지역", (r) => r.reg], ["업종 묶음", (r) => r._sec.join("·")], ["업종(표준산업분류)", (r) => r.ind], ["대표", (r) => r.ceo],
       ["시총(억원)", (r) => r.cap], ["매출(억원)", (r) => r.rev], ["영업이익(억원)", (r) => r.op], ["현금성자산(억원)", (r) => r.cash], ["부채비율(%)", (r) => r.dr],
       ["최대주주+특관(%)", (r) => r.mhr], ["상장일", (r) => r.ld], ["메자닌 3년(건)", (r) => (r.mz ? r.mz[0] : "")], ["유상증자 3년(건)", (r) => (r.ri ? r.ri[0] : "")],
       ["금융상품(공시 주석)", (r) => Object.entries(r.fk || {}).map(([k, [v, d]]) => `${k} ${v}억(${d || ""})`).join("; ")], ["DART 고유번호", (r) => r.c]];
@@ -337,7 +391,7 @@
         ${r.lr ? `<a href="${dartLink(r.lr[2])}" target="_blank" rel="noopener">최근 정기보고서 ↗</a>` : ""}${contactLinks(r)}</div></div>
       <div class="sh-body">
         <div class="sh-kpis">${tile("시가총액", won(r.cap), META.cap_date ? `${date8(META.cap_date)} 종가 기준` : "")}${tile("매출", won(r.rev), esc(r.fyl || (r.fy ? `${r.fy} 사업보고서` : "")))}${tile("영업이익", won(r.op), has(r.opm) ? `이익률 ${fmt(r.opm, 1)}%` : "")}${tile("현금성자산", won(r.cash), "연결 우선")}${tile("최대주주+특관", pct(r.mhr), esc(r.mh || ""))}${tile("부채비율", pct(r.dr, 0), "")}</div>
-        ${sec("01", "기본 정보", kv([["대표", esc(r.ceo)], ["대표 나이", has(r.age) ? `${r.age}세` : ""], ["업종", esc(r.ind)], ["지역", esc(r.reg)], ["상장일", r.lds ? `${r.ld} <small>(코스닥 ${r.lds.K} → 코스피 ${r.lds.Y})</small>` : r.ld || ""], ["설립일", date8(r.est)], ["결산월", r.acc ? `${r.acc}월` : ""], ["감사인", esc(r.aud)], ["감사의견", esc(r.audop)], ...contactKv(r)]))}
+        ${sec("01", "기본 정보", kv([["대표", esc(r.ceo)], ["대표 나이", has(r.age) ? `${r.age}세` : ""], ["업종", `${esc(r.ind)}${r.ind_code && !/^업종코드/.test(r.ind || "") ? ` <small>(코드 ${esc(r.ind_code)})</small>` : ""}`], ["업종 묶음", `${esc(r._sec.join(" · "))} <small>표준산업분류 기준 · 참고용</small>`], ["지역", esc(r.reg)], ["상장일", r.lds ? `${r.ld} <small>(코스닥 ${r.lds.K} → 코스피 ${r.lds.Y})</small>` : r.ld || ""], ["설립일", date8(r.est)], ["결산월", r.acc ? `${r.acc}월` : ""], ["감사인", esc(r.aud)], ["감사의견", esc(r.audop)], ...contactKv(r)]))}
         ${sec("02", `재무 <small>${esc(r.fyl || (r.fy ? r.fy + " 사업보고서" : "자료 없음"))} · 억원</small>`, kv([["매출", fmt(r.rev)], ["영업이익", fmt(r.op)], ["당기순이익", fmt(r.ni)], ["자산총계", fmt(r.ta)], ["부채총계", fmt(r.tl)], ["자본총계", fmt(r.te)], ["부채비율", pct(r.dr, 0)], ["현금성자산", fmt(r.cash)], ["회사채 미상환", fmt(r.bond)]]))}
         ${sec("03", `주주·자본${r.perl ? ` <small>${esc(r.perl)}</small>` : ""}`, kv([["최대주주", esc(r.mh)], ["최대주주+특관 지분", pct(r.mhr, 2)], ["최대주주 변동", has(r.chg) ? `${r.chg}건 (해당 사업연도)` : ""], ["발행주식수", has(r.sh) ? `${fmt(r.sh)}주` : ""], ["자기주식 비율", pct(r.tsr, 2)], ["현금배당성향", pct(r.pay)]]))}
         ${sec("04", "임직원", kv([["직원 수", has(r.emp) ? `${fmt(r.emp)}명` : ""], ["1인 평균 급여", has(r.sal) ? `${fmt(r.sal)}백만원` : ""], ["평균 근속", has(r.ten) ? `${fmt(r.ten, 1)}년` : ""]]))}
@@ -650,7 +704,7 @@
   Promise.all(["listed", "ipo", "meta", "lockups"].map((n) => fetch(`data/${n}.json`, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : n === "meta" ? {} : [])).catch(() => (n === "meta" ? {} : []))))
     .then(([l, i, m, k]) => {
       const REGS = new Set(["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주", "해외"]);
-      l.forEach((r) => { if (r.reg && !REGS.has(r.reg)) r.reg = "해외"; });  // 해외 주소 조각이 지역에 들어간 예전 자료
+      l.forEach((r) => { if (r.reg && !REGS.has(r.reg)) r.reg = "해외"; r._sec = secOf(r); });  // 해외 주소 조각이 지역에 들어간 예전 자료
       LISTED = l; IPO = i; META = m;
       LOCK = k.map((r) => ({ ...r, lkt: r.d0 ? [r.d0] : null }));
       $("#tab-n-listed").textContent = fmt(LISTED.length);
@@ -667,7 +721,7 @@
         if (add.length && confirm(`즐겨찾기 ${add.length}곳을 이 기기에 추가할까요?`)) { add.forEach((c) => FAV.add(c)); saveFav(); F.flags.add("fav"); }
         t = "listed";
       }
-      renderRegions(); renderFins(); syncChips(); renderListed(); renderIpo(); renderLock();
+      renderRegions(); renderSecs(); renderFins(); syncChips(); renderListed(); renderIpo(); renderLock();
       showTab(["ipo", "lock"].includes(t) ? t : "listed");
     })
     .catch(() => { $("#meta").textContent = "데이터를 불러오지 못했습니다"; });
