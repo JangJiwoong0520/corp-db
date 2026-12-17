@@ -143,6 +143,7 @@ class Builder:
         self.fin_max: int | None = None  # 시험 실행용: 이번에 읽을 회사 수 상한
         self.val: dict[str, dict] = load("val_state.json", {})  # 적정가치 계산 재료 (corp_code → 연도별 공시 숫자)
         self.val_max: int | None = None
+        self.val_debug: set[str] = set()  # (임시 점검) 종목코드 — 계정 이름을 로그에 찍고 다시 받음
 
     # 0. 시가총액 (공공데이터포털, DART 호출 아님)
     def market_caps(self) -> None:
@@ -721,6 +722,13 @@ class Builder:
         if self.state.get("val_day") != self.today.isoformat():
             self.state.update(val_day=self.today.isoformat(), val_used=0)
         targets = self.val_targets()
+        if self.val_debug:  # 점검: 지정한 회사만 처음부터 다시
+            todo = [c for c in targets if self.cos[c].get("s") in self.val_debug]
+            for c in todo:
+                self.val.pop(c, None)
+            for c in todo:
+                self.val_one(c)
+            return
         todo = [c for c in targets if self.val_due(c)]
         todo.sort(key=lambda c: (bool((self.val.get(c) or {}).get("years")), -(self.cos[c].get("cap") or 0)))  # 처음 받는 회사, 시총 큰 순
         done = 0
@@ -777,6 +785,10 @@ class Builder:
     def val_fs_rows(self, c: str, year, code: str, fs: str | None) -> tuple[str | None, list]:
         for f in ([fs] if fs else ["CFS", "OFS"]):
             rows = self.d.rows("fnlttSinglAcntAll.json", corp_code=c, bsns_year=year, reprt_code=code, fs_div=f)
+            if rows and self.cos[c].get("s") in self.val_debug:
+                log(f"  [점검] {self.cos[c].get('s')} {year} {code} {f}: " + " | ".join(
+                    f"{x.get('sj_div')}{x.get('ord')}:{(x.get('account_id') or '')[-28:]}:{x.get('account_nm')}" for x in rows
+                    if x.get("sj_div") == "BS" or (x.get("sj_div") == "CF" and ("상각" in (x.get("account_nm") or "") or "Depreciation" in (x.get("account_id") or "")))))
             if rows:
                 return f, rows
         return fs, []
@@ -823,7 +835,10 @@ class Builder:
                     v["q_rc"] = q[2]
             lr, per = r.get("lr"), r.get("_lrp")
             if lr and per and lr[2] != v.get("sh_rc"):
-                sh = VAL.share_counts(self.d.rows("stockTotqySttus.json", corp_code=c, bsns_year=per[0], reprt_code=per[1]))
+                srows = self.d.rows("stockTotqySttus.json", corp_code=c, bsns_year=per[0], reprt_code=per[1])
+                if r.get("s") in self.val_debug:
+                    log(f"  [점검] {r.get('s')} 주식총수 {per}: " + " | ".join(f"{x.get('se')}:{x.get('istc_totqy')}:{x.get('tesstk_co')}" for x in srows))
+                sh = VAL.share_counts(srows)
                 v["sh"] = {**sh, "rc": lr[2], "rp": lr[1]} if sh.get("common") else None
                 v["sh_rc"] = lr[2]
             v.pop("err", None)
@@ -979,6 +994,7 @@ def main() -> int:
     b.fin_max = int(fm) if fm.isdigit() else None
     vm = os.environ.get("VAL_MAX", "").strip()
     b.val_max = int(vm) if vm.isdigit() else None
+    b.val_debug = {x.strip() for x in os.environ.get("VAL_DEBUG", "").split(",") if x.strip()}
     steps = [b.universe, b.market_caps, b.financials, b.scan_events, b.scan_ipo, b.details, b.backfill_lockups, b.scan_fin, b.scan_val]
     for step in steps:
         try:

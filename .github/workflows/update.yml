@@ -17,6 +17,9 @@ on:
       val_max:
         description: "(시험용) 이번에 적정가치 계산 재료를 받을 회사 수 상한 — 비우면 제한 없음(하루 7,000회 이내)"
         default: ""
+      val_debug:
+        description: "(임시 점검) 계정 이름을 로그에 찍을 종목코드, 쉼표로"
+        default: ""
       deploy_only:
         description: "수집 없이 화면만 다시 배포 (수집이 도는 중에도 바로 실행)"
         type: boolean
@@ -57,6 +60,7 @@ jobs:
           DART_DAILY_BUDGET: ${{ inputs.budget || '11000' }}
           FIN_MAX: ${{ inputs.fin_max || '' }}
           VAL_MAX: ${{ inputs.val_max || '' }}
+          VAL_DEBUG: ${{ inputs.val_debug || '' }}
       - name: 수집 결과 저장
         if: github.event_name != 'push' && !inputs.deploy_only
         run: |
