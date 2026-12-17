@@ -18,7 +18,7 @@ on:
         description: "(시험용) 이번에 적정가치 계산 재료를 받을 회사 수 상한 — 비우면 제한 없음(하루 7,000회 이내)"
         default: ""
       val_debug:
-        description: "(임시 점검) 계정 이름을 로그에 찍을 종목코드, 쉼표로"
+        description: "(점검용) 적정가치 재료 — 계정 이름을 로그에 찍고 다시 받을 종목코드, 쉼표로"
         default: ""
       deploy_only:
         description: "수집 없이 화면만 다시 배포 (수집이 도는 중에도 바로 실행)"

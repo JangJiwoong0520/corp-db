@@ -72,7 +72,8 @@ class ValParseTest(unittest.TestCase):
                 row("BS", "비유동차입금(사채 포함)의 비유동성 부분", 120, ord_=5), row("BS", "기타금융부채", 9, ord_=6)]
         self.assertEqual(VAL.balance(rows, "thstrm_amount", False)["debt"], 200.0)
         lumped = [row("BS", "자산총계", 10, ord_=1), row("BS", "유동부채", 5, ord_=2), row("BS", "단기금융부채", 70, ord_=3),
-                  row("BS", "파생상품부채", 4, ord_=4), row("BS", "부채총계", 500, ord_=5), row("BS", "장기금융부채", 130, ord_=6)]
+                  row("BS", "파생상품부채", 4, ord_=4), row("BS", "유동비금융부채", 40, ord_=5), row("BS", "부채총계", 500, ord_=6),
+                  row("BS", "장기금융부채", 130, ord_=7)]
         b = VAL.balance(lumped, "thstrm_amount", False)
         self.assertIsNone(b["debt"])  # 차입금을 따로 알 수 없음
         self.assertEqual(b["debt_fl"], 200.0)

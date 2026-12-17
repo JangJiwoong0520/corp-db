@@ -17,7 +17,7 @@ import re
 
 from parse import EOK, norm, num
 
-VAL_VERSION = 2  # 2: 비유동부채 차입금·금융부채 합산 표시·주식 수 사업보고서 대체 (2026-12-17 실제 공시 점검)
+VAL_VERSION = 3  # 2: 비유동부채 차입금·금융부채 합산 표시·주식 수 사업보고서 대체, 3: 비금융부채 제외 (2026-12-17 실제 공시 점검)
 
 
 def eok1(v) -> float | None:
@@ -50,7 +50,7 @@ DEBT_RX = re.compile(r"차입금|사채|유동성장기부채|차입부채")
 DEBT_NOT = re.compile(r"이자|할인|할증|조정|충당|보증|미지급|선급|파생|평가|대여|채권|자산|리스|상환권|전환권|신주인수권(?!부사채)|비지배")
 LEASE_RX = re.compile(r"리스부채")
 LUMP_RX = re.compile(r"금융부채")  # 차입금·사채를 '단기금융부채'·'비유동금융부채'로 합쳐 표시하는 회사 (2026-12-17 실제 확인)
-LUMP_NOT = re.compile(r"기타|파생|리스|공정가치")
+LUMP_NOT = re.compile(r"비금융|기타|파생|리스|공정가치")
 # 자산 부분이 끝나는 행: DART 순서는 자산총계 → 자산 항목 → 자본총계 → … → 유동부채 항목 → 부채총계 → 비유동부채 항목 (2026-12-17 실제 확인)
 ID_SECTION_END = {"ifrs-full_Equity", "ifrs-full_Liabilities", "ifrs-full_CurrentLiabilities", "ifrs-full_NoncurrentLiabilities", "ifrs-full_EquityAndLiabilities"}
 SECTION_END_RX = re.compile(r"^(자본총계|부채총계|유동부채|비유동부채|부채와자본총계|자본과부채총계|부채및자본총계|자본및부채총계)$")
