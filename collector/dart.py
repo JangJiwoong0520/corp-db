@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import http.client
 import io
 import json
 import time
@@ -46,9 +47,9 @@ class Dart:
             except urllib.error.HTTPError as e:
                 if attempt == 2:
                     raise DartError(f"HTTP {e.code}") from None
-            except (urllib.error.URLError, TimeoutError) as e:
+            except (http.client.HTTPException, OSError) as e:  # 접속 실패·시간 초과·응답 도중 끊김
                 if attempt == 2:
-                    raise DartError(f"접속 실패: {getattr(e, 'reason', e)}") from None
+                    raise DartError(f"접속 실패: {getattr(e, 'reason', None) or type(e).__name__}") from None
             time.sleep(2 * (attempt + 1))
         raise DartError("응답 없음")
 

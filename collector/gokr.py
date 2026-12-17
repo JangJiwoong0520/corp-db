@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import http.client
 import re
-import socket
 import time
 import urllib.error
 import urllib.request
@@ -26,7 +26,7 @@ def fetch(url: str, timeout: int = 60, tries: int = 3) -> str:
             last = f"HTTP {e.code}" + (f" {m.group(1)}" if m else "")
             if e.code < 500:
                 raise PortalError(last) from None
-        except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
-            last = f"접속 실패: {getattr(e, 'reason', e)}"
+        except (http.client.HTTPException, OSError) as e:  # 접속 실패·시간 초과·응답 도중 끊김(RemoteDisconnected) 등
+            last = f"접속 실패: {getattr(e, 'reason', None) or type(e).__name__}"
         time.sleep(10 * (attempt + 1))
     raise PortalError(last + f" ({tries}번 시도)")

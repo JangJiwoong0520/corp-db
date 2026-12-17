@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -48,6 +49,12 @@ log_lines: list[str] = []
 def log(s: str) -> None:
     print(s, flush=True)
     log_lines.append(s)
+
+
+def safe_msg(e: Exception) -> str:
+    """오류 문구 (공개 로그라 키·주소는 지움)"""
+    t = re.sub(r"(?i)(servicekey|crtfc_key)=[^&\s'\"]+", r"\1=***", str(e))
+    return re.sub(r"https?://\S+", "(주소 생략)", t)[:160]
 
 
 def load(name: str, default):
@@ -812,6 +819,8 @@ def main() -> int:
             break
         except DartError as e:
             log(f"- ⚠️ {step.__name__} 중 오류: {e} (다음 단계로 넘어감)")
+        except Exception as e:  # 한 출처가 이상해도 나머지 수집·저장·배포는 계속 (2026-12-14~16 시총 접속 끊김으로 전체가 멈췄던 일)
+            log(f"- ⚠️ {step.__name__} 중 예상 못 한 오류: {type(e).__name__} {safe_msg(e)} (다음 단계로 넘어감)")
         finally:
             b.save_all()
     b.outputs()

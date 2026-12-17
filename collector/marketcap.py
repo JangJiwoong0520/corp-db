@@ -61,17 +61,20 @@ class MarketCap:
             d = (today - dt.timedelta(days=back)).strftime("%Y%m%d")
             body = self._get({"basDt": d, "numOfRows": 1, "pageNo": 1})
             if int(body.get("totalCount") or 0) > 0:
-                return d, self.caps(d)
+                try:
+                    return d, self.caps(d)
+                except CapError:  # 2026-12-14~16: 1,000건짜리 요청이 응답 도중 끊김 → 작게 나눠 다시
+                    return d, self.caps(d, rows=200)
         raise CapError("최근 2주 시세 데이터가 없습니다")
 
-    def caps(self, bas_dt: str) -> dict[str, int]:
+    def caps(self, bas_dt: str, rows: int = 1000) -> dict[str, int]:
         out: dict[str, int] = {}
         page = 1
         while True:
-            body = self._get({"basDt": bas_dt, "numOfRows": 1000, "pageNo": page})
+            body = self._get({"basDt": bas_dt, "numOfRows": rows, "pageNo": page})
             items = self._items(body)
             out.update(parse_caps(items))
-            if not items or page * 1000 >= int(body.get("totalCount") or 0) or page >= 10:
+            if not items or page * rows >= int(body.get("totalCount") or 0) or page >= 10_000 // rows:
                 return out
             page += 1
 
