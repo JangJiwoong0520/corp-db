@@ -17,7 +17,7 @@ import re
 
 from parse import EOK, norm, num
 
-VAL_VERSION = 1
+VAL_VERSION = 2  # 2: 비유동부채 차입금·금융부채 합산 표시·주식 수 사업보고서 대체 (2026-12-17 실제 공시 점검)
 
 
 def eok1(v) -> float | None:
@@ -47,17 +47,22 @@ ID_ASSETS = {"ifrs-full_Assets"}
 ID_LIAB = {"ifrs-full_Liabilities"}
 PARENT_RX = re.compile(r"^지배(기업|회사|주주)")
 DEBT_RX = re.compile(r"차입금|사채|유동성장기부채|차입부채")
-DEBT_NOT = re.compile(r"이자|할인|할증|조정|충당|보증|미지급|선급|파생|평가|대여|채권|자산|합계|총계|리스|상환권|전환권|신주인수권(?!부사채)|비지배")
+DEBT_NOT = re.compile(r"이자|할인|할증|조정|충당|보증|미지급|선급|파생|평가|대여|채권|자산|리스|상환권|전환권|신주인수권(?!부사채)|비지배")
 LEASE_RX = re.compile(r"리스부채")
+LUMP_RX = re.compile(r"금융부채")  # 차입금·사채를 '단기금융부채'·'비유동금융부채'로 합쳐 표시하는 회사 (2026-12-17 실제 확인)
+LUMP_NOT = re.compile(r"기타|파생|리스|공정가치")
+# 자산 부분이 끝나는 행: DART 순서는 자산총계 → 자산 항목 → 자본총계 → … → 유동부채 항목 → 부채총계 → 비유동부채 항목 (2026-12-17 실제 확인)
+ID_SECTION_END = {"ifrs-full_Equity", "ifrs-full_Liabilities", "ifrs-full_CurrentLiabilities", "ifrs-full_NoncurrentLiabilities", "ifrs-full_EquityAndLiabilities"}
+SECTION_END_RX = re.compile(r"^(자본총계|부채총계|유동부채|비유동부채|부채와자본총계|자본과부채총계|부채및자본총계|자본및부채총계)$")
 
 
 def _liab_rows(bs: list[dict]) -> list[dict]:
-    """자산총계 다음 ~ 부채총계까지 (부채 쪽 행만)"""
+    """자산 부분(자산총계 ~ 다음 합계 행 전)을 뺀 나머지 행 — 부채 항목은 부채총계 앞뒤(유동·비유동)에 있음"""
     a = next((i for i, r in enumerate(bs) if _id(r) in ID_ASSETS or _nm(r) == "자산총계"), None)
-    b = next((i for i, r in enumerate(bs) if _id(r) in ID_LIAB or _nm(r) == "부채총계"), None)
-    if a is not None and b is not None and a < b:
-        return bs[a + 1 : b]
-    return [r for r in bs if "자산" not in _nm(r)]
+    if a is None:
+        return [r for r in bs if "자산" not in _nm(r)]
+    end = next((i for i in range(a + 1, len(bs)) if _id(bs[i]) in ID_SECTION_END or SECTION_END_RX.search(_nm(bs[i]))), len(bs))
+    return bs[:a] + bs[end:]
 
 
 def _drop_subtotals(items: list[list]) -> list[list]:
@@ -89,7 +94,7 @@ def balance(rows: list[dict], col: str, consolidated: bool) -> dict:
     out["cash"] = val(r) if r else None
     st = [val(r) for r in bs if _nm(r) == "단기금융상품" and val(r) is not None]
     out["stfi"] = round(sum(st), 1) if st else None
-    items, lease = [], []
+    items, lease, lump = [], [], []
     for r in _liab_rows(bs):
         n, v = _nm(r), val(r)
         if v is None or v <= 0:
@@ -98,8 +103,17 @@ def balance(rows: list[dict], col: str, consolidated: bool) -> dict:
             lease.append(v)
         elif DEBT_RX.search(n) and not DEBT_NOT.search(n):
             items.append([r.get("account_nm", "").strip(), v])
+        elif LUMP_RX.search(n) and not LUMP_NOT.search(n):
+            lump.append([r.get("account_nm", "").strip(), v])
     items = _drop_subtotals(items)
-    out["debt"] = round(sum(v for _, v in items), 1) if items else 0.0
+    if items:
+        out["debt"] = round(sum(v for _, v in items), 1)
+    elif lump:  # 차입금이 '금융부채'에 합쳐져 따로 알 수 없음 → debt는 비우고 금융부채 합을 따로
+        out["debt"] = None
+        out["debt_fl"] = round(sum(v for _, v in lump), 1)
+        items = lump
+    else:
+        out["debt"] = 0.0
     out["debt_items"] = items
     out["lease"] = round(sum(lease), 1) if lease else None
     return out

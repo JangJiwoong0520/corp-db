@@ -22,23 +22,27 @@ def row(sj, nm, cur, prev=None, prev2=None, aid="-표준계정코드 미사용-"
 
 
 def annual_cfs():
-    """가상 연결 재무제표: 표준계정ID 있는 행 + 이름만 있는 행 섞음"""
+    """가상 연결 재무제표 (DART 실제 순서: 자산총계 → 자산 → 자본 → 유동부채 → 부채총계 → 비유동부채), 표준계정ID 있는 행 + 이름만 있는 행"""
     return [
-        row("BS", "현금및현금성자산", 120, 100, 90, "ifrs-full_CashAndCashEquivalents", 1),
-        row("BS", "단기금융상품", 50, 40, None, ord_=2),
-        row("BS", "단기대여금", 7, 7, 7, ord_=3),  # 자산 쪽 — 차입금 아님
-        row("BS", "자산총계", 3000, 2800, 2600, "ifrs-full_Assets", 4),
-        row("BS", "단기차입금", 200, 150, 100, "ifrs-full_ShortTermBorrowings", 5),
-        row("BS", "유동성장기부채", 80, 60, 40, ord_=6),
-        row("BS", "미지급이자", 3, 2, 1, ord_=7),
-        row("BS", "리스부채", 30, 20, 10, ord_=8),
-        row("BS", "사채", 300, 300, 0, ord_=9),
-        row("BS", "사채할인발행차금", -2, -2, None, ord_=10),
-        row("BS", "장기차입금", 400, 350, 300, ord_=11),
-        row("BS", "부채총계", 1500, 1400, 1300, "ifrs-full_Liabilities", 12),
-        row("BS", "지배기업 소유주지분", 1400, 1300, 1200, "ifrs-full_EquityAttributableToOwnersOfParent", 13),
-        row("BS", "비지배지분", 100, 100, 100, ord_=14),
-        row("BS", "자본총계", 1500, 1400, 1300, "ifrs-full_Equity", 15),
+        row("BS", "자산총계", 3000, 2800, 2600, "ifrs-full_Assets", 1),
+        row("BS", "현금및현금성자산", 120, 100, 90, "ifrs-full_CashAndCashEquivalents", 2),
+        row("BS", "단기금융상품", 50, 40, None, ord_=3),
+        row("BS", "단기대여금", 7, 7, 7, ord_=4),  # 자산 쪽 — 차입금 아님
+        row("BS", "장기차입금 담보 예금", 9, 9, 9, ord_=5),  # 자산 부분의 '차입금' 낱말 — 차입금 아님
+        row("BS", "자본총계", 1500, 1400, 1300, "ifrs-full_Equity", 6),
+        row("BS", "지배기업 소유주지분", 1400, 1300, 1200, "ifrs-full_EquityAttributableToOwnersOfParent", 7),
+        row("BS", "비지배지분", 100, 100, 100, ord_=8),
+        row("BS", "부채와자본총계", 3000, 2800, 2600, "ifrs-full_EquityAndLiabilities", 9),
+        row("BS", "유동부채", 600, 500, 400, "ifrs-full_CurrentLiabilities", 10),
+        row("BS", "단기차입금", 200, 150, 100, "ifrs-full_ShortTermBorrowings", 11),
+        row("BS", "유동성장기부채", 80, 60, 40, ord_=12),
+        row("BS", "미지급이자", 3, 2, 1, ord_=13),
+        row("BS", "리스부채", 30, 20, 10, ord_=14),
+        row("BS", "부채총계", 1500, 1400, 1300, "ifrs-full_Liabilities", 15),
+        row("BS", "비유동부채", 900, 900, 900, "ifrs-full_NoncurrentLiabilities", 16),
+        row("BS", "사채", 300, 300, 0, ord_=17),
+        row("BS", "사채할인발행차금", -2, -2, None, ord_=18),
+        row("BS", "장기차입금", 400, 350, 300, ord_=19),
         row("IS", "당기순이익", 210, 180, 150, "ifrs-full_ProfitLoss", 20),
         row("IS", "지배기업의 소유주에게 귀속되는 당기순이익", 200, 170, 140, ord_=21),  # 이름으로만 찾는 경우
         row("IS", "비지배지분에 귀속되는 당기순이익", 10, 10, 10, ord_=22),
@@ -62,8 +66,19 @@ class ValParseTest(unittest.TestCase):
         b = VAL.balance(annual_cfs(), "frmtrm_amount", False)
         self.assertEqual((b["eq"], b["eq_k"]), (1400.0, "자본총계"))
 
+    def test_debt_names_with_total_word_and_lumped_financial_liabilities(self):
+        rows = [row("BS", "자산총계", 10, ord_=1), row("BS", "유동부채", 5, ord_=2),
+                row("BS", "유동 차입금 및 비유동차입금(사채 포함)의 유동성 대체 부분 합계", 80, ord_=3), row("BS", "부채총계", 500, ord_=4),
+                row("BS", "비유동차입금(사채 포함)의 비유동성 부분", 120, ord_=5), row("BS", "기타금융부채", 9, ord_=6)]
+        self.assertEqual(VAL.balance(rows, "thstrm_amount", False)["debt"], 200.0)
+        lumped = [row("BS", "자산총계", 10, ord_=1), row("BS", "유동부채", 5, ord_=2), row("BS", "단기금융부채", 70, ord_=3),
+                  row("BS", "파생상품부채", 4, ord_=4), row("BS", "부채총계", 500, ord_=5), row("BS", "장기금융부채", 130, ord_=6)]
+        b = VAL.balance(lumped, "thstrm_amount", False)
+        self.assertIsNone(b["debt"])  # 차입금을 따로 알 수 없음
+        self.assertEqual(b["debt_fl"], 200.0)
+
     def test_subtotal_row_not_double_counted(self):
-        rows = [row("BS", "자산총계", 10, ord_=1), row("BS", "차입금", 300, ord_=2), row("BS", "단기차입금", 100, ord_=3),
+        rows = [row("BS", "자산총계", 10, ord_=0), row("BS", "유동부채", 100, ord_=1), row("BS", "차입금", 300, ord_=2), row("BS", "단기차입금", 100, ord_=3),
                 row("BS", "장기차입금", 200, ord_=4), row("BS", "부채총계", 500, ord_=5)]
         self.assertEqual(VAL.balance(rows, "thstrm_amount", False)["debt"], 300.0)
 
@@ -125,7 +140,9 @@ class ValDart:
         if path == "alotMatter.json":
             return [{"se": "주당 현금배당금(원)", "stock_knd": "보통주", "thstrm": "1,000", "frmtrm": "900", "lwfr": "-"}]
         if path == "stockTotqySttus.json":
-            return [{"se": "보통주", "istc_totqy": "20,000,000", "tesstk_co": "1,000,000", "distb_stock_co": "19,000,000", "stlm_dt": "2026-09-30"}]
+            if p["reprt_code"] != "11011":  # 분기보고서엔 표가 비어 있음 (실제로 흔함)
+                return [{"se": "합계", "istc_totqy": "-", "tesstk_co": "-"}, {"se": "비고", "istc_totqy": "-"}]
+            return [{"se": "보통주", "istc_totqy": "20,000,000", "tesstk_co": "1,000,000", "distb_stock_co": "19,000,000", "stlm_dt": "2025-12-31"}]
         return []
 
 
@@ -157,7 +174,7 @@ class ValBuildTest(unittest.TestCase):
         self.assertEqual((v["years"]["2025"]["dps"], v["years"]["2023"]["dps"]), (1000, 0))
         self.assertEqual(v["ttm"]["ni"], 210.0)  # 200 + 150 − 140
         self.assertEqual(v["q"]["eq"], 1450.0)
-        self.assertEqual(v["sh"]["common"], 20_000_000)
+        self.assertEqual((v["sh"]["common"], v["sh"]["base"], v["sh"]["rc"]), (20_000_000, "2025-12-31", "20260310000001"))  # 사업보고서로 대신
         self.assertNotIn("90000002", b.val)  # 스팩 제외
         n = b.d.calls
         b.scan_val()
@@ -174,7 +191,7 @@ class ValBuildTest(unittest.TestCase):
         b.d.log.clear()
         b.cos["90000001"]["lr"] = ["20261114", "[기재정정]분기보고서 (2026.09)", "20261120000009"]
         b.scan_val()
-        self.assertEqual([x[0] for x in b.d.log], ["fnlttSinglAcntAll.json", "stockTotqySttus.json"])
+        self.assertEqual([x[0] for x in b.d.log], ["fnlttSinglAcntAll.json", "stockTotqySttus.json", "stockTotqySttus.json"])
 
     def test_daily_cap(self):
         b = self.builder()

@@ -839,7 +839,11 @@ class Builder:
                 if r.get("s") in self.val_debug:
                     log(f"  [점검] {r.get('s')} 주식총수 {per}: " + " | ".join(f"{x.get('se')}:{x.get('istc_totqy')}:{x.get('tesstk_co')}" for x in srows))
                 sh = VAL.share_counts(srows)
-                v["sh"] = {**sh, "rc": lr[2], "rp": lr[1]} if sh.get("common") else None
+                src = lr
+                if not sh.get("common") and per[1] != ANNUAL and r.get("_ar"):  # 분·반기 보고서엔 이 표가 비어 있을 때가 많음 → 최근 사업보고서
+                    sh = VAL.share_counts(self.d.rows("stockTotqySttus.json", corp_code=c, bsns_year=self.fy, reprt_code=ANNUAL))
+                    src = r["_ar"]
+                v["sh"] = {**sh, "rc": src[2], "rp": src[1]} if sh.get("common") else None
                 v["sh_rc"] = lr[2]
             v.pop("err", None)
         except DartError:
@@ -856,12 +860,12 @@ class Builder:
                 "eq": "지배기업 소유주지분 (eq_k가 '자본총계'면 개별 재무제표 또는 지배·비지배 구분 없는 연결의 자본총계)",
                 "ni": "지배기업 소유주 귀속 당기순이익 (ni_k가 '당기순이익'이면 개별 또는 구분 없는 연결)",
                 "da": "현금흐름표의 감가상각비(+상각비) 합. da_amort=true면 무형자산상각비 포함. 현금흐름표에 따로 없으면(주석에만) null",
-                "debt": "재무상태표 부채 중 차입금·사채 합 (리스부채 제외, debt_items에 계정별). 해당 계정이 없으면 0",
+                "debt": "재무상태표 부채 중 차입금·사채 합 (리스부채 제외, debt_items에 계정별). 해당 계정이 없으면 0. 차입금이 '금융부채'에 합쳐 표시된 회사는 null이고 debt_fl에 금융부채 합(기타·파생·리스 제외, 차입금 외 항목이 섞일 수 있음)",
                 "lease": "리스부채", "cash": "현금및현금성자산", "stfi": "단기금융상품 (계정이 따로 없으면 null)",
                 "dps": "보통주 주당 현금배당금(원), 0은 배당 없음('-')",
                 "q": "사업보고서 이후 최근 분·반기 보고서의 재무상태(기준일 시점)와 지배주주순이익 누적(ni_cum, 전년 같은 기간 ni_cum_prev)",
                 "ttm": "최근 4개 분기 지배주주순이익 = 최근 사업연도 + 분·반기 누적 − 전년 같은 기간 누적 (같은 기준일 때만)",
-                "sh": "최근 정기보고서 주식의 총수: common 보통주 발행주식 총수, treasury 자기주식, float 유통주식, pref 우선주 발행 총수",
+                "sh": "최근 정기보고서 주식의 총수(분·반기 보고서에 표가 비어 있으면 최근 사업보고서): common 보통주 발행주식 총수, treasury 자기주식, float 유통주식, pref 우선주 발행 총수, base 기준일",
             }}}
         for c in self.val_targets():
             v = self.val.get(c) or {}
