@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 import fin as FN
+import val as VAL
 import parse as P
 from corpinfo import CorpInfo, CorpInfoError
 from dart import BudgetExceeded, Dart, DartError, windows
@@ -40,6 +41,7 @@ LOCK_KEEP_DAYS = 3 * 365 + 60  # 상장한 공모 회사는 보호예수(최대 
 FIN_REGIONS = ("서울", "경기")  # 금융상품 주석 탐색 지역 (사용자 결정 2026-12-06: 서울+경기 상장사 먼저)
 FIN_MINOR = 1  # 작은 규칙 수정 — 올리면 다시 읽되, 다시 읽기 전까지는 예전 결과를 계속 보여 줌
 FIN_VERSION = 4  # 금융상품 읽는 규칙 버전 — 올리면 모두 다시 읽음 (2: 별도 주석·미사용자금만, 3: 금융업 없는 그룹은 연결·기타 재무도, 4: 확정급여 주석 제외 보강)
+VAL_DAILY = 7000  # 적정가치 계산 재료: 하루 DART 호출 상한 (CRM 자동채움·매일 수집과 하루 2만 건을 나눠 씀)
 LOCK_VERSION = 3  # 지난 공모 판정 규칙 버전 — 올라가면 해당 판정만 한 번 다시 봄
 # (2: 수요예측 낱말 없이도 IPO → "no" 다시, 3: 비상장 때 공모 건너뛰기·상장일 오타 → "old" 다시)
 
@@ -139,6 +141,8 @@ class Builder:
         self.deadline: float | None = None
         self.mc: MarketCap | None = None
         self.fin_max: int | None = None  # 시험 실행용: 이번에 읽을 회사 수 상한
+        self.val: dict[str, dict] = load("val_state.json", {})  # 적정가치 계산 재료 (corp_code → 연도별 공시 숫자)
+        self.val_max: int | None = None
 
     # 0. 시가총액 (공공데이터포털, DART 호출 아님)
     def market_caps(self) -> None:
@@ -689,12 +693,177 @@ class Builder:
         rows = [{"rc": rc, **v} for rc, v in (f.get("res") or {}).items() if v.get("it") or v.get("mn")]
         return sorted(rows, key=lambda x: (x.get("base") or "", x["rc"]), reverse=True)
 
+    # 8. 적정가치 계산 재료 (사용자 결정 2026-12-17: 개인 계산기용 공시 숫자, 의견 없음) — 하루 VAL_DAILY건까지, 새 보고서가 나올 때만 다시
+    def val_targets(self) -> list[str]:
+        return [c for c in self.active() if not re.search(r"스팩|기업인수목적", self.cos[c].get("n") or "")]
+
+    def val_akey(self, r: dict) -> str:
+        ar = r.get("_ar")
+        return f"{self.fy}|{ar[2] if ar else ''}"
+
+    def val_qrep(self, r: dict) -> list | None:
+        """사업보고서보다 최근인 분·반기 보고서 (없으면 None)"""
+        lr, per, ar = r.get("lr"), r.get("_lrp"), r.get("_ar")
+        if not lr or not per or per[1] == ANNUAL or (ar and report_key(lr) <= report_key(ar)):
+            return None
+        return lr
+
+    def val_due(self, c: str) -> bool:
+        r, v = self.cos[c], self.val.get(c) or {}
+        if v.get("err") == self.today.isoformat():
+            return False
+        if v.get("v") != VAL.VAL_VERSION or v.get("akey") != self.val_akey(r) or (v.get("fs") and v.get("old") != self.fy):
+            return True
+        q = self.val_qrep(r)
+        return (q[2] if q else None) != v.get("q_rc") or (r.get("lr") or [None, None, None])[2] != v.get("sh_rc")
+
+    def scan_val(self) -> None:
+        if self.state.get("val_day") != self.today.isoformat():
+            self.state.update(val_day=self.today.isoformat(), val_used=0)
+        targets = self.val_targets()
+        todo = [c for c in targets if self.val_due(c)]
+        todo.sort(key=lambda c: (bool((self.val.get(c) or {}).get("years")), -(self.cos[c].get("cap") or 0)))  # 처음 받는 회사, 시총 큰 순
+        done = 0
+        for c in todo:
+            if self.state["val_used"] >= VAL_DAILY or (self.val_max is not None and done >= self.val_max):
+                break
+            if self.deadline and time.time() > self.deadline:
+                raise TimeUp()
+            before = self.d.calls
+            try:
+                self.val_one(c)
+            finally:
+                self.state["val_used"] += self.d.calls - before
+            done += 1
+            if done % 25 == 0:
+                self.save_all()
+        vs = [self.val.get(c) or {} for c in targets]
+        cnt = lambda f: sum(1 for v in vs if f(v))
+        last = lambda v: (v.get("years") or {}).get(max(v.get("years") or {"0": 0}))
+        log(f"- 적정가치 계산 재료: 이번에 {done:,}곳 (오늘 DART {self.state['val_used']:,}회), 남은 {sum(1 for c in targets if self.val_due(c)):,}곳 / "
+            f"연도별 재무 {cnt(lambda v: v.get('years')):,}곳 · 지배주주순이익 {cnt(lambda v: (last(v) or {}).get('ni_k') == '지배주주순이익'):,} · "
+            f"감가상각비 {cnt(lambda v: (last(v) or {}).get('da') is not None):,} · 최근 4분기 {cnt(lambda v: v.get('ttm')):,} · 주식 수 {cnt(lambda v: v.get('sh')):,}")
+
+    def val_base(self, r: dict, rc: str | None, year: int) -> str | None:
+        """사업보고서 기준일: 보고서 이름 '(2025.12)'에서, 없으면 결산월로"""
+        import calendar
+
+        ar = r.get("_ar")
+        if ar and ar[2] == rc and FN.base_date(ar[1]):
+            return FN.base_date(ar[1])
+        mo = int(r.get("acc") or 12) if str(r.get("acc") or "").isdigit() else 12
+        return f"{year:04d}-{mo:02d}-{calendar.monthrange(year, mo)[1]:02d}" if 1 <= mo <= 12 else None
+
+    def val_years(self, rows: list[dict], year: int, fs: str, r: dict, keep: tuple = ()) -> dict:
+        cons = fs == "CFS"
+        rc = next((x.get("rcept_no") for x in rows if x.get("rcept_no")), None)
+        base0 = self.val_base(r, rc, year)
+        out = {}
+        for col, yy, lab in (("thstrm_amount", year, "당기"), ("frmtrm_amount", year - 1, "전기"), ("bfefrmtrm_amount", year - 2, "전전기")):
+            if keep and yy not in keep:
+                continue
+            b = VAL.balance(rows, col, cons)
+            ni, nik = VAL.net_income(rows, col, cons)
+            if b.get("eq") is None and ni is None:
+                continue
+            rec = {"base": f"{int(base0[:4]) - (year - yy):04d}{base0[4:]}" if base0 else None, "rc": rc,
+                   "rp": f"{year} 사업보고서 ({lab})", **b, "ni": ni, "ni_k": nik, **VAL.depreciation(rows, col)}
+            if yy != year:  # 세부 항목은 그 보고서의 당기만
+                rec.pop("debt_items", None)
+                rec.pop("da_items", None)
+            out[str(yy)] = rec
+        return out
+
+    def val_fs_rows(self, c: str, year, code: str, fs: str | None) -> tuple[str | None, list]:
+        for f in ([fs] if fs else ["CFS", "OFS"]):
+            rows = self.d.rows("fnlttSinglAcntAll.json", corp_code=c, bsns_year=year, reprt_code=code, fs_div=f)
+            if rows:
+                return f, rows
+        return fs, []
+
+    def val_one(self, c: str) -> None:
+        r = self.cos[c]
+        v = self.val.get(c) if (self.val.get(c) or {}).get("v") == VAL.VAL_VERSION else None
+        v = v or {"v": VAL.VAL_VERSION}
+        self.val[c] = v
+        try:
+            akey = self.val_akey(r)
+            if v.get("akey") != akey:  # 새 사업보고서(또는 정정): 당기·전기·전전기
+                fs, rows = self.val_fs_rows(c, self.fy, ANNUAL, None)
+                v.update(akey=akey, fs=fs if rows else None, old=None, years={})
+                if rows:
+                    v["years"] = self.val_years(rows, self.fy, fs, r)
+                    dv = VAL.dividends(self.d.rows("alotMatter.json", corp_code=c, bsns_year=self.fy, reprt_code=ANNUAL), self.fy)
+                    for y, d in dv.items():
+                        if str(y) in v["years"]:
+                            v["years"][str(y)]["dps"] = d
+            if v.get("fs") and v.get("old") != self.fy:  # 3년 전 사업보고서: 그 전 두 해 (같은 연결/개별 기준만)
+                y3 = self.fy - 3
+                _, rows = self.val_fs_rows(c, y3, ANNUAL, v["fs"])
+                for k, rec in self.val_years(rows, y3, v["fs"], r, keep=(y3, y3 - 1)).items() if rows else []:
+                    v["years"].setdefault(k, rec)
+                v["old"] = self.fy
+            q = self.val_qrep(r)
+            if (q[2] if q else None) != v.get("q_rc"):
+                v["q"], v["ttm"], v["q_rc"] = None, None, None
+                if q:
+                    fs, rows = self.val_fs_rows(c, r["_lrp"][0], r["_lrp"][1], v.get("fs"))
+                    if rows:
+                        cons = fs == "CFS"
+                        cum, cum_prev, nik = VAL.net_income_cum(rows, cons)
+                        base = FN.base_date(q[1])
+                        v["q"] = {"base": base, "rc": q[2], "rp": q[1], "fs": fs, **VAL.balance(rows, "thstrm_amount", cons), "ni_cum": cum, "ni_cum_prev": cum_prev, "ni_k": nik}
+                        ys = v.get("years") or {}
+                        ya = max(ys) if ys else None
+                        a = ys.get(ya) if ya else None
+                        months = (int(base[:4]) * 12 + int(base[5:7])) - (int(a["base"][:4]) * 12 + int(a["base"][5:7])) if a and a.get("base") and base else None
+                        if a and months and 0 < months < 12 and fs == v.get("fs") and nik == a.get("ni_k") and None not in (a.get("ni"), cum, cum_prev):
+                            v["ttm"] = {"ni": round(a["ni"] + cum - cum_prev, 1), "base": base, "rc": q[2], "rp": q[1], "ni_k": nik,
+                                        "how": f"{ya} 사업연도 + {q[1]} 누적 − 전년 같은 기간 누적"}
+                    v["q_rc"] = q[2]
+            lr, per = r.get("lr"), r.get("_lrp")
+            if lr and per and lr[2] != v.get("sh_rc"):
+                sh = VAL.share_counts(self.d.rows("stockTotqySttus.json", corp_code=c, bsns_year=per[0], reprt_code=per[1]))
+                v["sh"] = {**sh, "rc": lr[2], "rp": lr[1]} if sh.get("common") else None
+                v["sh_rc"] = lr[2]
+            v.pop("err", None)
+        except DartError:
+            v["err"] = self.today.isoformat()  # 오늘은 건너뛰고 다음 실행 때 다시
+
+    def val_output(self) -> dict:
+        out: dict = {"_meta": {
+            "updated": self.today.isoformat(), "source": "OpenDART 정기보고서 (단일회사 전체 재무제표·주식의 총수 현황·배당에 관한 사항)",
+            "unit": "금액 억원(소수 1자리), 주식 수 주, 주당배당금 원",
+            "null": "공시에서 해당 계정을 찾지 못했거나(표준계정·이름 규칙), 아직 받지 않음",
+            "fields": {
+                "fs": "CFS 연결 / OFS 개별 (연결이 있으면 연결)", "years": "사업연도별 (최근 5개 연도까지)", "base": "기준일", "rc": "접수번호 (원문: https://dart.fss.or.kr/dsaf001/main.do?rcpNo=접수번호)",
+                "rp": "숫자를 읽은 보고서 (전기·전전기 값은 그 보고서의 비교 표시 금액)",
+                "eq": "지배기업 소유주지분 (eq_k가 '자본총계'면 개별 재무제표 또는 지배·비지배 구분 없는 연결의 자본총계)",
+                "ni": "지배기업 소유주 귀속 당기순이익 (ni_k가 '당기순이익'이면 개별 또는 구분 없는 연결)",
+                "da": "현금흐름표의 감가상각비(+상각비) 합. da_amort=true면 무형자산상각비 포함. 현금흐름표에 따로 없으면(주석에만) null",
+                "debt": "재무상태표 부채 중 차입금·사채 합 (리스부채 제외, debt_items에 계정별). 해당 계정이 없으면 0",
+                "lease": "리스부채", "cash": "현금및현금성자산", "stfi": "단기금융상품 (계정이 따로 없으면 null)",
+                "dps": "보통주 주당 현금배당금(원), 0은 배당 없음('-')",
+                "q": "사업보고서 이후 최근 분·반기 보고서의 재무상태(기준일 시점)와 지배주주순이익 누적(ni_cum, 전년 같은 기간 ni_cum_prev)",
+                "ttm": "최근 4개 분기 지배주주순이익 = 최근 사업연도 + 분·반기 누적 − 전년 같은 기간 누적 (같은 기준일 때만)",
+                "sh": "최근 정기보고서 주식의 총수: common 보통주 발행주식 총수, treasury 자기주식, float 유통주식, pref 우선주 발행 총수",
+            }}}
+        for c in self.val_targets():
+            v = self.val.get(c) or {}
+            if v.get("v") != VAL.VAL_VERSION or not (v.get("years") or v.get("q") or v.get("sh")):
+                continue
+            r = self.cos[c]
+            years = [{"y": int(k), **{kk: vv for kk, vv in rec.items() if vv is not None}} for k, rec in sorted((v.get("years") or {}).items(), reverse=True)][:5]
+            out[c] = {k: x for k, x in {"n": r.get("n"), "s": r.get("s"), "fs": v.get("fs"), "years": years, "q": v.get("q"), "ttm": v.get("ttm"), "sh": v.get("sh")}.items() if x}
+        return out
+
     def save_all(self) -> None:
         save("state.json", self.state)
         save("companies.json", self.cos)
         save("events.json", self.events)
         save("ipo_state.json", self.ipo)
         save("lockup_state.json", self.lock)
+        save("val_state.json", self.val)
 
     def outputs(self) -> None:
         y1 = (self.today - dt.timedelta(days=365)).strftime("%Y%m%d")
@@ -738,6 +907,7 @@ class Builder:
         rows.sort(key=lambda x: x.get("n", ""))
         save("listed.json", rows)
         save("fin.json", fin_out)
+        save("val.json", self.val_output())
 
         ipo_rows = []
         for c, r in self.ipo.items():
@@ -807,7 +977,9 @@ def main() -> int:
     b.mc = MarketCap(gokr) if gokr else None
     fm = os.environ.get("FIN_MAX", "").strip()
     b.fin_max = int(fm) if fm.isdigit() else None
-    steps = [b.universe, b.market_caps, b.financials, b.scan_events, b.scan_ipo, b.details, b.backfill_lockups, b.scan_fin]
+    vm = os.environ.get("VAL_MAX", "").strip()
+    b.val_max = int(vm) if vm.isdigit() else None
+    steps = [b.universe, b.market_caps, b.financials, b.scan_events, b.scan_ipo, b.details, b.backfill_lockups, b.scan_fin, b.scan_val]
     for step in steps:
         try:
             step()

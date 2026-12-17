@@ -1,0 +1,205 @@
+"""적정가치 계산 재료: 공시 숫자만 (사용자 결정 2026-12-17 — 계산은 사용자 기기의 개인 계산기에서, corp-db에는 의견 없이 사실만).
+
+출처: OpenDART 개발가이드 (2026-12-17 확인)
+- 단일회사 전체 재무제표 fnlttSinglAcntAll.json — corp_code, bsns_year, reprt_code(11011 사업·11012 반기·11013 1분기·11014 3분기), fs_div(CFS 연결·OFS 개별)
+  응답 rcept_no, sj_div(BS·IS·CIS·CF·SCE), account_id(XBRL 표준계정ID), account_nm, ord
+  금액 thstrm_amount(당기)·frmtrm_amount(전기)·bfefrmtrm_amount(전전기, 사업보고서만)
+  분·반기 손익: thstrm_amount = 3개월, thstrm_add_amount = 당기 누적, frmtrm_add_amount = 전기 누적
+- 주식의 총수 현황 stockTotqySttus.json — se(보통주·우선주·합계), istc_totqy(발행주식의 총수), tesstk_co(자기주식수), distb_stock_co(유통주식수), stlm_dt
+- 배당에 관한 사항 alotMatter.json — se(구분), stock_knd(보통주 등), thstrm·frmtrm·lwfr(당기·전기·전전기), stlm_dt
+
+규칙 기반만 (외부 AI 없음). 표준계정ID가 있으면 그것으로, 없으면 계정 이름으로 찾는다. 못 찾으면 None.
+"""
+
+from __future__ import annotations
+
+import re
+
+from parse import EOK, norm, num
+
+VAL_VERSION = 1
+
+
+def eok1(v) -> float | None:
+    """원 → 억원 (소수 1자리)"""
+    x = num(v)
+    return None if x is None else round(x / EOK, 1)
+
+
+def _nm(r: dict) -> str:
+    return norm(r.get("account_nm", "")).replace("(", "").replace(")", "")
+
+
+def _id(r: dict) -> str:
+    return (r.get("account_id") or "").strip()
+
+
+def _sj(rows: list[dict], *kinds: str) -> list[dict]:
+    out = [r for r in rows if r.get("sj_div") in kinds]
+    return sorted(out, key=lambda r: int(r.get("ord") or 0) if str(r.get("ord") or "").isdigit() else 0)
+
+
+# ── 재무상태표 ──
+ID_EQ_PARENT = {"ifrs-full_EquityAttributableToOwnersOfParent"}
+ID_EQ = {"ifrs-full_Equity"}
+ID_CASH = {"ifrs-full_CashAndCashEquivalents"}
+ID_ASSETS = {"ifrs-full_Assets"}
+ID_LIAB = {"ifrs-full_Liabilities"}
+PARENT_RX = re.compile(r"^지배(기업|회사|주주)")
+DEBT_RX = re.compile(r"차입금|사채|유동성장기부채|차입부채")
+DEBT_NOT = re.compile(r"이자|할인|할증|조정|충당|보증|미지급|선급|파생|평가|대여|채권|자산|합계|총계|리스|상환권|전환권|신주인수권(?!부사채)|비지배")
+LEASE_RX = re.compile(r"리스부채")
+
+
+def _liab_rows(bs: list[dict]) -> list[dict]:
+    """자산총계 다음 ~ 부채총계까지 (부채 쪽 행만)"""
+    a = next((i for i, r in enumerate(bs) if _id(r) in ID_ASSETS or _nm(r) == "자산총계"), None)
+    b = next((i for i, r in enumerate(bs) if _id(r) in ID_LIAB or _nm(r) == "부채총계"), None)
+    if a is not None and b is not None and a < b:
+        return bs[a + 1 : b]
+    return [r for r in bs if "자산" not in _nm(r)]
+
+
+def _drop_subtotals(items: list[list]) -> list[list]:
+    """'차입금' 같은 소계 행이 구성 행과 함께 있으면 (나머지 합과 같으면) 뺌"""
+    if len(items) < 3:
+        return items
+    total = sum(v for _, v in items)
+    return [x for x in items if abs(x[1] - (total - x[1])) > max(0.011 * abs(x[1]), 0.15)]
+
+
+def balance(rows: list[dict], col: str, consolidated: bool) -> dict:
+    """재무상태표 한 시점: eq(지배주주지분, 개별이면 자본총계), cash, stfi(단기금융상품), debt(차입금·사채 합), lease(리스부채), debt_items"""
+    bs = _sj(rows, "BS")
+    if not bs:
+        return {}
+    val = lambda r: eok1(r.get(col))
+    out: dict = {}
+    eq = None
+    if consolidated:
+        r = next((r for r in bs if _id(r) in ID_EQ_PARENT), None) or next((r for r in bs if PARENT_RX.search(_nm(r)) and re.search(r"지분|자본", _nm(r))), None)
+        eq = val(r) if r else None
+        out["eq_k"] = "지배주주지분" if eq is not None else None
+    if eq is None:  # 개별 재무제표, 또는 연결인데 지배·비지배 구분이 없는 회사
+        r = next((r for r in bs if _id(r) in ID_EQ), None) or next((r for r in bs if _nm(r) == "자본총계"), None)
+        eq = val(r) if r else None
+        out["eq_k"] = "자본총계" if eq is not None else None
+    out["eq"] = eq
+    r = next((r for r in bs if _id(r) in ID_CASH), None) or next((r for r in bs if _nm(r) == "현금및현금성자산"), None)
+    out["cash"] = val(r) if r else None
+    st = [val(r) for r in bs if _nm(r) == "단기금융상품" and val(r) is not None]
+    out["stfi"] = round(sum(st), 1) if st else None
+    items, lease = [], []
+    for r in _liab_rows(bs):
+        n, v = _nm(r), val(r)
+        if v is None or v <= 0:
+            continue
+        if LEASE_RX.search(n):
+            lease.append(v)
+        elif DEBT_RX.search(n) and not DEBT_NOT.search(n):
+            items.append([r.get("account_nm", "").strip(), v])
+    items = _drop_subtotals(items)
+    out["debt"] = round(sum(v for _, v in items), 1) if items else 0.0
+    out["debt_items"] = items
+    out["lease"] = round(sum(lease), 1) if lease else None
+    return out
+
+
+# ── 손익계산서 ──
+ID_NI_PARENT = {"ifrs-full_ProfitLossAttributableToOwnersOfParent"}
+ID_NI = {"ifrs-full_ProfitLoss"}
+NI_NAME_RX = re.compile(r"^(당기|분기|반기)?순(이익|손실|손익)")
+
+
+def _ni_row(rows: list[dict], consolidated: bool) -> tuple[dict | None, str | None]:
+    for kinds in (("IS",), ("CIS",)):
+        st = _sj(rows, *kinds)
+        if not st:
+            continue
+        if consolidated:
+            r = next((r for r in st if _id(r) in ID_NI_PARENT), None)
+            if not r:  # 이름으로: 당기순이익 다음의 첫 '지배기업…' 행 (총포괄손익 귀속 행보다 앞)
+                start = next((i for i, r in enumerate(st) if _id(r) in ID_NI or NI_NAME_RX.search(_nm(r))), None)
+                if start is not None:
+                    r = next((r for r in st[start + 1 :] if PARENT_RX.search(_nm(r)) and "포괄" not in _nm(r) and "주당" not in _nm(r)), None)
+            if r:
+                return r, "지배주주순이익"
+        r = next((r for r in st if _id(r) in ID_NI), None) or next((r for r in st if NI_NAME_RX.search(_nm(r)) and "귀속" not in _nm(r) and "주당" not in _nm(r)), None)
+        if r:
+            return r, "당기순이익"
+    return None, None
+
+
+def net_income(rows: list[dict], col: str, consolidated: bool) -> tuple[float | None, str | None]:
+    r, k = _ni_row(rows, consolidated)
+    return (eok1(r.get(col)), k) if r else (None, None)
+
+
+def net_income_cum(rows: list[dict], consolidated: bool) -> tuple[float | None, float | None, str | None]:
+    """분·반기 보고서: (당기 누적, 전기 같은 기간 누적, 종류)"""
+    r, k = _ni_row(rows, consolidated)
+    if not r:
+        return None, None, None
+    pick = lambda *cols: next((eok1(r.get(c)) for c in cols if eok1(r.get(c)) is not None), None)
+    return pick("thstrm_add_amount", "thstrm_amount"), pick("frmtrm_add_amount", "frmtrm_q_amount", "frmtrm_amount"), k
+
+
+# ── 현금흐름표: 감가상각비 ──
+DA_RX = re.compile(r"상각비")
+DA_NOT = re.compile(r"처분|손상|환입|이익|손실|채권|대손|평가|외화|충당|환산|이연|사채|할인|할증|현재가치|차금")
+ID_DEP = {"ifrs-full_AdjustmentsForDepreciationExpense"}
+ID_AMORT = {"ifrs-full_AdjustmentsForAmortisationExpense"}
+ID_DA = {"ifrs-full_AdjustmentsForDepreciationAndAmortisationExpense"}
+
+
+def depreciation(rows: list[dict], col: str) -> dict:
+    """{da: 감가상각비(+무형자산상각비) 합, da_amort: 무형자산상각 포함 여부, da_items}. 현금흐름표에 따로 없으면(주석에만) None"""
+    cf = _sj(rows, "CF")
+    items, seen = [], set()
+    for r in cf:
+        n, i, v = _nm(r), _id(r), eok1(r.get(col))
+        if v is None or v <= 0:
+            continue
+        if i in ID_DEP | ID_AMORT | ID_DA or (DA_RX.search(n) and not DA_NOT.search(n)):
+            key = (n, v)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append([r.get("account_nm", "").strip(), v, i])
+    if not items:
+        return {"da": None, "da_amort": None}
+    # 무형자산상각 포함: 표준계정ID, 또는 이름에 '무형'·'및', 또는 '감가'·'사용권' 없는 '…상각비'(개발비상각비 등)
+    amort = any(i in ID_AMORT | ID_DA or "무형" in n or "및" in n or ("감가" not in n and "사용권" not in n) for n, _, i in items)
+    return {"da": round(sum(v for _, v, _ in items), 1), "da_amort": amort, "da_items": [[n, v] for n, v, _ in items]}
+
+
+# ── 주식 수·배당 ──
+def share_counts(rows: list[dict]) -> dict:
+    """보통주 발행주식 총수·자기주식수·유통주식수, 우선주 발행 총수"""
+    out: dict = {}
+    if not any("보통" in norm(r.get("se", "")) for r in rows):  # 보통주만 있는 회사는 '합계' 한 줄일 때가 있음
+        rows = [dict(r, se="보통주") for r in rows if norm(r.get("se", "")) == "합계"]
+    for r in rows:
+        se = norm(r.get("se", ""))
+        if "보통" in se:
+            out.update(common=_int(r.get("istc_totqy")), treasury=_int(r.get("tesstk_co")), float=_int(r.get("distb_stock_co")), base=r.get("stlm_dt"))
+        elif "우선" in se:
+            out["pref"] = (out.get("pref") or 0) + (_int(r.get("istc_totqy")) or 0)
+    return out
+
+
+def _int(v) -> int | None:
+    x = num(v)
+    return None if x is None else int(x)
+
+
+def dividends(rows: list[dict], year: int) -> dict[int, int | None]:
+    """보통주 주당 현금배당금(원) {연도: 원}. '-'(배당 없음)는 0"""
+    for r in rows:
+        if "주당현금배당금" in norm(r.get("se", "")) and "보통" in (r.get("stock_knd") or "보통"):
+            out = {}
+            for k, y in (("thstrm", year), ("frmtrm", year - 1), ("lwfr", year - 2)):
+                s = str(r.get(k) or "").strip()
+                out[y] = 0 if s == "-" else _int(s)
+            return out
+    return {}

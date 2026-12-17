@@ -14,6 +14,9 @@ on:
       fin_max:
         description: "(시험용) 이번에 금융상품 주석을 읽을 회사 수 상한 — 비우면 제한 없음"
         default: ""
+      val_max:
+        description: "(시험용) 이번에 적정가치 계산 재료를 받을 회사 수 상한 — 비우면 제한 없음(하루 7,000회 이내)"
+        default: ""
       deploy_only:
         description: "수집 없이 화면만 다시 배포 (수집이 도는 중에도 바로 실행)"
         type: boolean
@@ -53,6 +56,7 @@ jobs:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           DART_DAILY_BUDGET: ${{ inputs.budget || '11000' }}
           FIN_MAX: ${{ inputs.fin_max || '' }}
+          VAL_MAX: ${{ inputs.val_max || '' }}
       - name: 수집 결과 저장
         if: github.event_name != 'push' && !inputs.deploy_only
         run: |

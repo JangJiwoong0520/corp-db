@@ -1,0 +1,191 @@
+"""적정가치 계산 재료 (가상 회사·가상 숫자만)."""
+
+import datetime as dt
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "collector"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import build  # noqa: E402
+import val as VAL  # noqa: E402
+
+B = 100_000_000  # 1억원
+
+
+def row(sj, nm, cur, prev=None, prev2=None, aid="-표준계정코드 미사용-", ord_=0, **extra):
+    f = lambda x: "" if x is None else f"{int(x * B):,}"
+    return {"rcept_no": "20260310000001", "sj_div": sj, "account_nm": nm, "account_id": aid, "ord": str(ord_),
+            "thstrm_amount": f(cur), "frmtrm_amount": f(prev), "bfefrmtrm_amount": f(prev2), **extra}
+
+
+def annual_cfs():
+    """가상 연결 재무제표: 표준계정ID 있는 행 + 이름만 있는 행 섞음"""
+    return [
+        row("BS", "현금및현금성자산", 120, 100, 90, "ifrs-full_CashAndCashEquivalents", 1),
+        row("BS", "단기금융상품", 50, 40, None, ord_=2),
+        row("BS", "단기대여금", 7, 7, 7, ord_=3),  # 자산 쪽 — 차입금 아님
+        row("BS", "자산총계", 3000, 2800, 2600, "ifrs-full_Assets", 4),
+        row("BS", "단기차입금", 200, 150, 100, "ifrs-full_ShortTermBorrowings", 5),
+        row("BS", "유동성장기부채", 80, 60, 40, ord_=6),
+        row("BS", "미지급이자", 3, 2, 1, ord_=7),
+        row("BS", "리스부채", 30, 20, 10, ord_=8),
+        row("BS", "사채", 300, 300, 0, ord_=9),
+        row("BS", "사채할인발행차금", -2, -2, None, ord_=10),
+        row("BS", "장기차입금", 400, 350, 300, ord_=11),
+        row("BS", "부채총계", 1500, 1400, 1300, "ifrs-full_Liabilities", 12),
+        row("BS", "지배기업 소유주지분", 1400, 1300, 1200, "ifrs-full_EquityAttributableToOwnersOfParent", 13),
+        row("BS", "비지배지분", 100, 100, 100, ord_=14),
+        row("BS", "자본총계", 1500, 1400, 1300, "ifrs-full_Equity", 15),
+        row("IS", "당기순이익", 210, 180, 150, "ifrs-full_ProfitLoss", 20),
+        row("IS", "지배기업의 소유주에게 귀속되는 당기순이익", 200, 170, 140, ord_=21),  # 이름으로만 찾는 경우
+        row("IS", "비지배지분에 귀속되는 당기순이익", 10, 10, 10, ord_=22),
+        row("CIS", "지배기업 소유주지분", 230, 160, 130, ord_=30),  # 총포괄손익 귀속 — 쓰면 안 됨
+        row("CF", "감가상각비", 90, 80, 70, ord_=40),
+        row("CF", "무형자산상각비", 10, 9, 8, ord_=41),
+        row("CF", "대손상각비", 5, 5, 5, ord_=42),
+        row("CF", "유형자산처분손실", 1, 1, 1, ord_=43),
+    ]
+
+
+class ValParseTest(unittest.TestCase):
+    def test_balance_consolidated(self):
+        b = VAL.balance(annual_cfs(), "thstrm_amount", True)
+        self.assertEqual((b["eq"], b["eq_k"]), (1400.0, "지배주주지분"))
+        self.assertEqual((b["cash"], b["stfi"], b["lease"]), (120.0, 50.0, 30.0))
+        self.assertEqual(b["debt"], 980.0)  # 단기차입금 200 + 유동성장기부채 80 + 사채 300 + 장기차입금 400 (이자·리스·할인차금·대여금 제외)
+        self.assertEqual([n for n, _ in b["debt_items"]], ["단기차입금", "유동성장기부채", "사채", "장기차입금"])
+
+    def test_balance_separate_uses_total_equity(self):
+        b = VAL.balance(annual_cfs(), "frmtrm_amount", False)
+        self.assertEqual((b["eq"], b["eq_k"]), (1400.0, "자본총계"))
+
+    def test_subtotal_row_not_double_counted(self):
+        rows = [row("BS", "자산총계", 10, ord_=1), row("BS", "차입금", 300, ord_=2), row("BS", "단기차입금", 100, ord_=3),
+                row("BS", "장기차입금", 200, ord_=4), row("BS", "부채총계", 500, ord_=5)]
+        self.assertEqual(VAL.balance(rows, "thstrm_amount", False)["debt"], 300.0)
+
+    def test_net_income_parent_by_name_not_comprehensive(self):
+        self.assertEqual(VAL.net_income(annual_cfs(), "thstrm_amount", True), (200.0, "지배주주순이익"))
+        self.assertEqual(VAL.net_income(annual_cfs(), "bfefrmtrm_amount", False), (150.0, "당기순이익"))
+
+    def test_single_statement_cis(self):
+        rows = [row("CIS", "당기순이익", 50, ord_=1), row("CIS", "기타포괄손익", 5, ord_=2), row("CIS", "총포괄손익", 55, ord_=3),
+                row("CIS", "지배기업 소유주지분", 48, ord_=4), row("CIS", "비지배지분", 2, ord_=5), row("CIS", "지배기업 소유주지분", 53, ord_=6)]
+        self.assertEqual(VAL.net_income(rows, "thstrm_amount", True), (48.0, "지배주주순이익"))
+
+    def test_depreciation(self):
+        d = VAL.depreciation(annual_cfs(), "thstrm_amount")
+        self.assertEqual((d["da"], d["da_amort"]), (100.0, True))
+        d = VAL.depreciation([row("CF", "감가상각비", 30), row("CF", "사용권자산상각비", 5)], "thstrm_amount")
+        self.assertEqual((d["da"], d["da_amort"]), (35.0, False))
+        self.assertEqual(VAL.depreciation([row("CF", "조정", 40)], "thstrm_amount"), {"da": None, "da_amort": None})
+
+    def test_quarter_cumulative(self):
+        rows = [row("IS", "당기순이익", 30, ord_=1, thstrm_add_amount=f"{90 * B:,}", frmtrm_add_amount=f"{70 * B:,}"),
+                row("IS", "지배기업소유주지분", 28, ord_=2, thstrm_add_amount=f"{85 * B:,}", frmtrm_add_amount=f"{66 * B:,}")]
+        self.assertEqual(VAL.net_income_cum(rows, True), (85.0, 66.0, "지배주주순이익"))
+
+    def test_shares_and_dividends(self):
+        sh = VAL.share_counts([{"se": "보통주", "istc_totqy": "10,000,000", "tesstk_co": "500,000", "distb_stock_co": "9,500,000", "stlm_dt": "2026-09-30"},
+                               {"se": "우선주", "istc_totqy": "1,000,000", "tesstk_co": "-", "distb_stock_co": "1,000,000"},
+                               {"se": "합계", "istc_totqy": "11,000,000"}])
+        self.assertEqual(sh, {"common": 10_000_000, "treasury": 500_000, "float": 9_500_000, "base": "2026-09-30", "pref": 1_000_000})
+        only_total = VAL.share_counts([{"se": "합계", "istc_totqy": "5,000", "tesstk_co": "0", "distb_stock_co": "5,000"}])
+        self.assertEqual(only_total["common"], 5000)
+        dv = VAL.dividends([{"se": "주당 현금배당금(원)", "stock_knd": "우선주", "thstrm": "510"},
+                            {"se": "주당 현금배당금(원)", "stock_knd": "보통주", "thstrm": "500", "frmtrm": "-", "lwfr": "1,200"}], 2025)
+        self.assertEqual(dv, {2025: 500, 2024: 0, 2023: 1200})
+
+
+class ValDart:
+    """가상 DART: 회사 1곳 (연결), 3년 전 사업보고서, 3분기 보고서"""
+
+    def __init__(self):
+        self.calls = 0
+        self.budget = 10**6
+        self.log = []
+
+    def rows(self, path, **p):
+        self.calls += 1
+        self.log.append((path, p.get("bsns_year"), p.get("reprt_code"), p.get("fs_div")))
+        if path == "fnlttSinglAcntAll.json":
+            if p["bsns_year"] == 2025 and p["reprt_code"] == "11011":
+                return annual_cfs() if p["fs_div"] == "CFS" else []
+            if p["bsns_year"] == 2022 and p["fs_div"] == "CFS":
+                return [dict(r, rcept_no="20230310000001") for r in annual_cfs()]
+            if p["bsns_year"] == 2026 and p["reprt_code"] == "11014":
+                return [row("BS", "자산총계", 3100, ord_=1), row("BS", "단기차입금", 250, ord_=2), row("BS", "부채총계", 1600, ord_=3),
+                        row("BS", "지배기업소유주지분", 1450, ord_=4),
+                        row("IS", "분기순이익", 60, ord_=5, thstrm_add_amount=f"{160 * B:,}", frmtrm_add_amount=f"{150 * B:,}"),
+                        row("IS", "지배기업소유주지분", 55, ord_=6, thstrm_add_amount=f"{150 * B:,}", frmtrm_add_amount=f"{140 * B:,}")]
+            return []
+        if path == "alotMatter.json":
+            return [{"se": "주당 현금배당금(원)", "stock_knd": "보통주", "thstrm": "1,000", "frmtrm": "900", "lwfr": "-"}]
+        if path == "stockTotqySttus.json":
+            return [{"se": "보통주", "istc_totqy": "20,000,000", "tesstk_co": "1,000,000", "distb_stock_co": "19,000,000", "stlm_dt": "2026-09-30"}]
+        return []
+
+
+class ValBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        build.DATA = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def builder(self):
+        b = build.Builder(ValDart(), None, dt.date(2026, 12, 17))
+        b.cos = {"90000001": {"n": "가상전자", "s": "900001", "acc": "12", "cap": 5000,
+                              "_ar": ["20260310", "사업보고서 (2025.12)", "20260310000001"],
+                              "lr": ["20261114", "분기보고서 (2026.09)", "20261114000001"], "_lrp": [2026, "11014"]},
+                 "90000002": {"n": "가상스팩1호", "s": "900002"}}
+        return b
+
+    def test_scan_and_output(self):
+        b = self.builder()
+        b.scan_val()
+        v = b.val["90000001"]
+        self.assertEqual(sorted(v["years"]), ["2021", "2022", "2023", "2024", "2025"])
+        self.assertEqual(v["years"]["2025"]["rc"], "20260310000001")
+        self.assertEqual(v["years"]["2022"]["rc"], "20230310000001")  # 3년 전 사업보고서에서
+        self.assertEqual(v["years"]["2025"]["base"], "2025-12-31")
+        self.assertEqual(v["years"]["2023"]["base"], "2023-12-31")
+        self.assertEqual((v["years"]["2025"]["dps"], v["years"]["2023"]["dps"]), (1000, 0))
+        self.assertEqual(v["ttm"]["ni"], 210.0)  # 200 + 150 − 140
+        self.assertEqual(v["q"]["eq"], 1450.0)
+        self.assertEqual(v["sh"]["common"], 20_000_000)
+        self.assertNotIn("90000002", b.val)  # 스팩 제외
+        n = b.d.calls
+        b.scan_val()
+        self.assertEqual(b.d.calls, n)  # 새 보고서가 없으면 다시 부르지 않음
+        out = b.val_output()
+        self.assertEqual([y["y"] for y in out["90000001"]["years"]], [2025, 2024, 2023, 2022, 2021])
+        self.assertIn("debt_items", out["90000001"]["years"][0])
+        self.assertNotIn("debt_items", out["90000001"]["years"][1])
+        self.assertIn("_meta", out)
+
+    def test_new_quarter_only_refetches_quarter(self):
+        b = self.builder()
+        b.scan_val()
+        b.d.log.clear()
+        b.cos["90000001"]["lr"] = ["20261114", "[기재정정]분기보고서 (2026.09)", "20261120000009"]
+        b.scan_val()
+        self.assertEqual([x[0] for x in b.d.log], ["fnlttSinglAcntAll.json", "stockTotqySttus.json"])
+
+    def test_daily_cap(self):
+        b = self.builder()
+        build.VAL_DAILY, old = 2, build.VAL_DAILY
+        try:
+            b.scan_val()
+        finally:
+            build.VAL_DAILY = old
+        self.assertLessEqual(b.d.calls, 8)  # 한 회사 도중에는 멈추지 않지만, 다음 회사로 넘어가지 않음
+        self.assertEqual(b.state["val_used"], b.d.calls)
+
+
+if __name__ == "__main__":
+    unittest.main()
