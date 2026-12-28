@@ -713,7 +713,7 @@ class Builder:
         r, v = self.cos[c], self.val.get(c) or {}
         if v.get("err") == self.today.isoformat():
             return False
-        if v.get("v") != VAL.VAL_VERSION or v.get("akey") != self.val_akey(r) or (v.get("fs") and v.get("old") != self.fy):
+        if v.get("v") != VAL.VAL_VERSION or v.get("m") != VAL.VAL_MINOR or v.get("akey") != self.val_akey(r) or (v.get("fs") and v.get("old") != self.fy):
             return True
         q = self.val_qrep(r)
         return (q[2] if q else None) != v.get("q_rc") or (r.get("lr") or [None, None, None])[2] != v.get("sh_rc")
@@ -730,7 +730,8 @@ class Builder:
                 self.val_one(c)
             return
         todo = [c for c in targets if self.val_due(c)]
-        todo.sort(key=lambda c: (bool((self.val.get(c) or {}).get("years")), -(self.cos[c].get("cap") or 0)))  # 처음 받는 회사, 시총 큰 순
+        # 처음 받는 회사 → 새 보고서 → 작은 규칙 수정으로 다시 받는 회사, 각각 시총 큰 순
+        todo.sort(key=lambda c: (bool((self.val.get(c) or {}).get("years")), (self.val.get(c) or {}).get("m") != VAL.VAL_MINOR, -(self.cos[c].get("cap") or 0)))
         done = 0
         for c in todo:
             if self.state["val_used"] >= VAL_DAILY or (self.val_max is not None and done >= self.val_max):
@@ -795,10 +796,14 @@ class Builder:
         return fs, []
 
     def val_one(self, c: str) -> None:
+        import copy
+
         r = self.cos[c]
-        v = self.val.get(c) if (self.val.get(c) or {}).get("v") == VAL.VAL_VERSION else None
-        v = v or {"v": VAL.VAL_VERSION}
-        self.val[c] = v
+        old = self.val.get(c) if (self.val.get(c) or {}).get("v") == VAL.VAL_VERSION else None
+        v = copy.deepcopy(old) if old else {"v": VAL.VAL_VERSION}
+        if v.get("m") != VAL.VAL_MINOR:  # 규칙이 조금 바뀜: 처음부터 다시 받음 (끝까지 받기 전에는 예전 값 유지)
+            for k in ("akey", "old", "q_rc", "sh_rc"):
+                v.pop(k, None)
         try:
             akey = self.val_akey(r)
             if v.get("akey") != akey:  # 새 사업보고서(또는 정정): 당기·전기·전전기
@@ -850,8 +855,12 @@ class Builder:
                 v["sh"] = {**sh, "rc": src[2], "rp": src[1]} if sh.get("common") else None
                 v["sh_rc"] = lr[2]
             v.pop("err", None)
-        except DartError:
-            v["err"] = self.today.isoformat()  # 오늘은 건너뛰고 다음 실행 때 다시
+            v["m"] = VAL.VAL_MINOR
+            self.val[c] = v
+        except DartError:  # 도중에 실패하면 받던 것은 버리고 예전 값을 둔 채 다음 실행 때 다시
+            keep = old or {"v": VAL.VAL_VERSION}
+            keep["err"] = self.today.isoformat()
+            self.val[c] = keep
 
     def val_output(self) -> dict:
         out: dict = {"_meta": {
@@ -862,14 +871,14 @@ class Builder:
                 "fs": "CFS 연결 / OFS 개별 (연결이 있으면 연결)", "years": "사업연도별 (최근 5개 연도까지)", "base": "기준일", "rc": "접수번호 (원문: https://dart.fss.or.kr/dsaf001/main.do?rcpNo=접수번호)",
                 "rp": "숫자를 읽은 보고서 (전기·전전기 값은 그 보고서의 비교 표시 금액)",
                 "eq": "지배기업 소유주지분 (eq_k가 '자본총계'면 개별 재무제표 또는 지배·비지배 구분 없는 연결의 자본총계)",
-                "ni": "지배기업 소유주 귀속 당기순이익 (ni_k가 '당기순이익'이면 개별 또는 구분 없는 연결)",
+                "ni": "지배기업 소유주 귀속 당기순이익 (연결인데 비지배지분이 없으면 당기순이익과 같아 지배주주순이익으로 봄. ni_k가 '당기순이익'이면 개별 재무제표, 또는 비지배지분이 있는데 귀속 구분이 없는 연결)",
                 "da": "현금흐름표의 감가상각비(+상각비) 합. da_amort=true면 무형자산상각비 포함. 현금흐름표에 따로 없으면(주석에만) null",
                 "debt": "재무상태표 부채 중 차입금·사채 합 (리스부채 제외, debt_items에 계정별). 해당 계정이 없으면 0. 차입금이 '금융부채'에 합쳐 표시된 회사는 null이고 debt_fl에 금융부채 합(기타·파생·리스 제외, 차입금 외 항목이 섞일 수 있음)",
                 "lease": "리스부채", "cash": "현금및현금성자산", "stfi": "단기금융상품 (계정이 따로 없으면 null)",
                 "dps": "보통주 주당 현금배당금(원), 0은 배당 없음('-')",
                 "q": "사업보고서 이후 최근 분·반기 보고서의 재무상태(기준일 시점)와 지배주주순이익 누적(ni_cum, 전년 같은 기간 ni_cum_prev)",
                 "ttm": "최근 4개 분기 지배주주순이익 = 최근 사업연도 + 분·반기 누적 − 전년 같은 기간 누적 (같은 기준일 때만)",
-                "sh": "최근 정기보고서 주식의 총수(분·반기 보고서에 표가 비어 있으면 최근 사업보고서): common 보통주 발행주식 총수, treasury 자기주식, float 유통주식, pref 우선주 발행 총수, base 기준일",
+                "sh": "최근 정기보고서 주식의 총수(분·반기 보고서에 표가 비어 있으면 최근 사업보고서): common 보통주(의결권 있는 주식) 발행주식 총수, treasury 자기주식, float 유통주식, pref 보통주 외(우선주·종류주식 등) 발행 총수, base 기준일",
             }}}
         for c in self.val_targets():
             v = self.val.get(c) or {}

@@ -17,6 +17,7 @@ import re
 
 from parse import EOK, norm, num
 
+VAL_MINOR = 1  # 작은 규칙 수정 — 올리면 다시 받되, 다시 받기 전까지 예전 값을 그대로 둠 (1: 배당 종류 칸·종류주식·순이익 이름·공사채무, 2026-12-28)
 VAL_VERSION = 3  # 2: 비유동부채 차입금·금융부채 합산 표시·주식 수 사업보고서 대체, 3: 비금융부채 제외 (2026-12-17 실제 공시 점검)
 
 
@@ -47,7 +48,7 @@ ID_ASSETS = {"ifrs-full_Assets"}
 ID_LIAB = {"ifrs-full_Liabilities"}
 PARENT_RX = re.compile(r"^지배(기업|회사|주주)")
 DEBT_RX = re.compile(r"차입금|사채|유동성장기부채|차입부채")
-DEBT_NOT = re.compile(r"이자|할인|할증|조정|충당|보증|미지급|선급|파생|평가|대여|채권|자산|리스|상환권|전환권|신주인수권(?!부사채)|비지배")
+DEBT_NOT = re.compile(r"이자|할인|할증|조정|충당|보증|미지급|선급|파생|평가|대여|채권|채무|공사|자산|리스|상환권|전환권|신주인수권(?!부사채)|비지배")  # 공사·채무: '초과청구공사채무'(2026-12-28 실제)
 LEASE_RX = re.compile(r"리스부채")
 LUMP_RX = re.compile(r"금융부채")  # 차입금·사채를 '단기금융부채'·'비유동금융부채'로 합쳐 표시하는 회사 (2026-12-17 실제 확인)
 LUMP_NOT = re.compile(r"비금융|기타|파생|리스|공정가치")
@@ -125,6 +126,15 @@ ID_NI = {"ifrs-full_ProfitLoss"}
 NI_NAME_RX = re.compile(r"^(당기|분기|반기)?순(이익|손실|손익)")
 
 
+PARENT_NI_NOT = re.compile(r"포괄|주당|계속|중단")
+
+
+def _has_nci(rows: list[dict]) -> bool:
+    """재무상태표에 비지배지분 금액이 있나 (없으면 연결 당기순이익 = 지배주주순이익)"""
+    return any(_id(r) == "ifrs-full_NoncontrollingInterests" or _nm(r).startswith("비지배지분") for r in _sj(rows, "BS")
+               if (num(r.get("thstrm_amount")) or 0) != 0)
+
+
 def _ni_row(rows: list[dict], consolidated: bool) -> tuple[dict | None, str | None]:
     for kinds in (("IS",), ("CIS",)):
         st = _sj(rows, *kinds)
@@ -132,15 +142,17 @@ def _ni_row(rows: list[dict], consolidated: bool) -> tuple[dict | None, str | No
             continue
         if consolidated:
             r = next((r for r in st if _id(r) in ID_NI_PARENT), None)
+            if not r:  # 이름에 '순이익·순손실·순익'이 있는 '지배…' 행 (2026-12-28 실제: '지배기업소유주지분순익'이 당기순이익 행보다 앞에 옴)
+                r = next((r for r in st if PARENT_RX.search(_nm(r)) and re.search(r"순이익|순손실|순손익|순익|당기", _nm(r)) and not PARENT_NI_NOT.search(_nm(r))), None)
             if not r:  # 이름으로: 당기순이익 다음의 첫 '지배기업…' 행 (총포괄손익 귀속 행보다 앞)
                 start = next((i for i, r in enumerate(st) if _id(r) in ID_NI or NI_NAME_RX.search(_nm(r))), None)
                 if start is not None:
-                    r = next((r for r in st[start + 1 :] if PARENT_RX.search(_nm(r)) and "포괄" not in _nm(r) and "주당" not in _nm(r)), None)
+                    r = next((r for r in st[start + 1 :] if PARENT_RX.search(_nm(r)) and not PARENT_NI_NOT.search(_nm(r))), None)
             if r:
                 return r, "지배주주순이익"
         r = next((r for r in st if _id(r) in ID_NI), None) or next((r for r in st if NI_NAME_RX.search(_nm(r)) and "귀속" not in _nm(r) and "주당" not in _nm(r)), None)
-        if r:
-            return r, "당기순이익"
+        if r:  # 연결인데 귀속 행이 없음: 비지배지분이 없으면 지배주주순이익과 같음
+            return r, "지배주주순이익" if consolidated and not _has_nci(rows) else "당기순이익"
     return None, None
 
 
@@ -189,16 +201,17 @@ def depreciation(rows: list[dict], col: str) -> dict:
 
 # ── 주식 수·배당 ──
 def share_counts(rows: list[dict]) -> dict:
-    """보통주 발행주식 총수·자기주식수·유통주식수, 우선주 발행 총수"""
+    """보통주 발행주식 총수·자기주식수·유통주식수, 보통주 외(우선주·종류주식 등) 발행 총수"""
     out: dict = {}
-    if not any("보통" in norm(r.get("se", "")) for r in rows):  # 보통주만 있는 회사는 '합계' 한 줄일 때가 있음
+    is_common = lambda se: "보통" in se or "의결권있는" in se
+    if not any(is_common(norm(r.get("se", ""))) for r in rows):  # 보통주만 있는 회사는 '합계' 한 줄일 때가 있음
         rows = [dict(r, se="보통주") for r in rows if norm(r.get("se", "")) == "합계"]
     for r in rows:
         se = norm(r.get("se", ""))
-        if "보통" in se:
+        if is_common(se):
             out.update(common=_int(r.get("istc_totqy")), treasury=_int(r.get("tesstk_co")), float=_int(r.get("distb_stock_co")), base=r.get("stlm_dt"))
-        elif "우선" in se:
-            out["pref"] = (out.get("pref") or 0) + (_int(r.get("istc_totqy")) or 0)
+        elif se and not re.search(r"합계|비고|^계$|소계", se) and _int(r.get("istc_totqy")):  # 우선주·종류주식·의결권 없는 주식 (2026-12-28 실제)
+            out["pref"] = (out.get("pref") or 0) + _int(r.get("istc_totqy"))
     return out
 
 
@@ -208,9 +221,14 @@ def _int(v) -> int | None:
 
 
 def dividends(rows: list[dict], year: int) -> dict[int, int | None]:
-    """보통주 주당 현금배당금(원) {연도: 원}. '-'(배당 없음)는 0"""
-    for r in rows:
-        if "주당현금배당금" in norm(r.get("se", "")) and "보통" in (r.get("stock_knd") or "보통"):
+    """보통주 주당 현금배당금(원) {연도: 원}. '-'(배당 없음)는 0.
+    주식 종류 칸: '보통주'·'보통주식'·'의결권 있는 주식', 보통주만 있는 회사는 '-'(첫 줄) — 2026-12-28 실제 확인"""
+    cand = [r for r in rows if "주당현금배당금" in norm(r.get("se", ""))]
+    knd = lambda r: norm(r.get("stock_knd") or "")
+    pick = next((r for r in cand if "보통" in knd(r) or "의결권있는" in knd(r)), None)
+    if pick is None:
+        pick = next((r for r in cand if knd(r) in ("", "-") and not re.search(r"우선|종류|없는", knd(r))), None)
+    for r in [pick] if pick else []:
             out = {}
             for k, y in (("thstrm", year), ("frmtrm", year - 1), ("lwfr", year - 2)):
                 s = str(r.get(k) or "").strip()

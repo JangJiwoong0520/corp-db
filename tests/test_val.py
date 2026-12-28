@@ -78,6 +78,21 @@ class ValParseTest(unittest.TestCase):
         self.assertIsNone(b["debt"])  # 차입금을 따로 알 수 없음
         self.assertEqual(b["debt_fl"], 200.0)
 
+    def test_contract_liability_word_is_not_bond(self):
+        rows = [row("BS", "자산총계", 10, ord_=0), row("BS", "유동부채", 100, ord_=1), row("BS", "초과청구공사채무", 70, ord_=2),
+                row("BS", "단기차입금", 30, ord_=3), row("BS", "부채총계", 500, ord_=4)]
+        self.assertEqual(VAL.balance(rows, "thstrm_amount", False)["debt"], 30.0)
+
+    def test_parent_ni_named_before_profit_row_and_no_nci(self):
+        rows = [row("BS", "지배기업의 소유지분", 500, ord_=1), row("BS", "비지배지분", 20, ord_=2),
+                row("CIS", "비지배지분순이익(손실)", 3, ord_=3), row("CIS", "지배기업소유주지분순익", 57, ord_=4),
+                row("CIS", "지배기업의 소유주에게 귀속될 계속영업손익", 50, ord_=5), row("CIS", "당기순이익(손실)", 60, aid="ifrs-full_ProfitLoss", ord_=6)]
+        self.assertEqual(VAL.net_income(rows, "thstrm_amount", True), (57.0, "지배주주순이익"))
+        no_nci = [row("BS", "지배주주지분", 500, ord_=1), row("CIS", "당기순이익", 40, aid="ifrs-full_ProfitLoss", ord_=2)]
+        self.assertEqual(VAL.net_income(no_nci, "thstrm_amount", True), (40.0, "지배주주순이익"))  # 비지배지분 없음 → 같음
+        with_nci = no_nci + [row("BS", "비지배지분", 30, ord_=3)]
+        self.assertEqual(VAL.net_income(with_nci, "thstrm_amount", True), (40.0, "당기순이익"))  # 귀속 구분 없음
+
     def test_subtotal_row_not_double_counted(self):
         rows = [row("BS", "자산총계", 10, ord_=0), row("BS", "유동부채", 100, ord_=1), row("BS", "차입금", 300, ord_=2), row("BS", "단기차입금", 100, ord_=3),
                 row("BS", "장기차입금", 200, ord_=4), row("BS", "부채총계", 500, ord_=5)]
@@ -109,11 +124,17 @@ class ValParseTest(unittest.TestCase):
                                {"se": "우선주", "istc_totqy": "1,000,000", "tesstk_co": "-", "distb_stock_co": "1,000,000"},
                                {"se": "합계", "istc_totqy": "11,000,000"}])
         self.assertEqual(sh, {"common": 10_000_000, "treasury": 500_000, "float": 9_500_000, "base": "2026-09-30", "pref": 1_000_000})
+        kinds = VAL.share_counts([{"se": "보통주식", "istc_totqy": "16,000"}, {"se": "종류주식", "istc_totqy": "4,000"}, {"se": "합계", "istc_totqy": "20,000"}, {"se": "비고", "istc_totqy": "-"}])
+        self.assertEqual((kinds["common"], kinds["pref"]), (16000, 4000))
         only_total = VAL.share_counts([{"se": "합계", "istc_totqy": "5,000", "tesstk_co": "0", "distb_stock_co": "5,000"}])
         self.assertEqual(only_total["common"], 5000)
         dv = VAL.dividends([{"se": "주당 현금배당금(원)", "stock_knd": "우선주", "thstrm": "510"},
                             {"se": "주당 현금배당금(원)", "stock_knd": "보통주", "thstrm": "500", "frmtrm": "-", "lwfr": "1,200"}], 2025)
         self.assertEqual(dv, {2025: 500, 2024: 0, 2023: 1200})
+        dash = [{"se": "주당 현금배당금(원)", "stock_knd": "-", "thstrm": "750", "frmtrm": "700", "lwfr": "-"}, {"se": "주당 현금배당금(원)", "stock_knd": "-", "thstrm": "-"}]
+        self.assertEqual(VAL.dividends(dash, 2025), {2025: 750, 2024: 700, 2023: 0})  # 보통주만 있는 회사: 종류 칸이 '-'
+        vote = [{"se": "주당 현금배당금(원)", "stock_knd": "의결권 없는 주식", "thstrm": "15,050"}, {"se": "주당 현금배당금(원)", "stock_knd": "의결권 있는 주식", "thstrm": "15,000"}]
+        self.assertEqual(VAL.dividends(vote, 2025)[2025], 15000)
 
 
 class ValDart:
@@ -193,6 +214,32 @@ class ValBuildTest(unittest.TestCase):
         b.cos["90000001"]["lr"] = ["20261114", "[기재정정]분기보고서 (2026.09)", "20261120000009"]
         b.scan_val()
         self.assertEqual([x[0] for x in b.d.log], ["fnlttSinglAcntAll.json", "stockTotqySttus.json", "stockTotqySttus.json"])
+
+    def test_minor_rule_change_refetches_but_keeps_old_until_done(self):
+        b = self.builder()
+        b.scan_val()
+        before = b.val["90000001"]["years"]["2025"]["eq"]
+        build.VAL.VAL_MINOR, old_minor = build.VAL.VAL_MINOR + 1, build.VAL.VAL_MINOR
+        try:
+            self.assertTrue(b.val_due("90000001"))
+
+            class Boom(Exception):
+                pass
+
+            def fail(*a, **k):
+                raise build.DartError("시험 실패")
+            real = b.d.rows
+            b.d.rows = fail
+            b.val_one("90000001")
+            self.assertEqual(b.val["90000001"]["years"]["2025"]["eq"], before)  # 실패해도 예전 값 유지
+            b.d.rows = real
+            b.state["val_day"] = "x"
+            b.today = dt.date(2026, 12, 18)
+            b.scan_val()
+            self.assertEqual(b.val["90000001"]["m"], build.VAL.VAL_MINOR)
+            self.assertFalse(b.val_due("90000001"))
+        finally:
+            build.VAL.VAL_MINOR = old_minor
 
     def test_daily_cap(self):
         b = self.builder()
