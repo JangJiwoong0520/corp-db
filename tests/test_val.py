@@ -291,6 +291,18 @@ class NotesDaTest(unittest.TestCase):
         d = VAL.da_from_notes(NATURE_DOC, False)
         self.assertEqual((d["cur"], d["prior"], d["amort"]), (2.5, 2.0, True))  # 250,000천원 = 2.5억
 
+    def test_split_prior_table_and_wrong_column_are_skipped(self):
+        split = (T("3. 연결재무제표 주석") + T("33. 현금흐름")
+                 + "<P>영업활동현금흐름 당기 (단위: 백만원)</P><TABLE><TR><TH>구분</TH><TH>금액</TH></TR><TR><TD>감가상각비</TD><TE>800</TE></TR></TABLE>"
+                 + "<P>영업활동현금흐름 전기 (단위: 백만원)</P><TABLE><TR><TH>구분</TH><TH>금액</TH></TR><TR><TD>감가상각비</TD><TE>700</TE></TR></TABLE>")
+        self.assertEqual(VAL.da_from_notes(split, True)["cur"], 8.0)
+        only_prior = (T("3. 연결재무제표 주석") + T("33. 현금흐름")
+                      + "<P>영업활동현금흐름 전기 (단위: 백만원)</P><TABLE><TR><TH>구분</TH><TH>금액</TH></TR><TR><TD>감가상각비</TD><TE>700</TE></TR></TABLE>")
+        self.assertIsNone(VAL.da_from_notes(only_prior, True))
+        odd = (T("3. 연결재무제표 주석") + T("39. 비용의 성격별 분류")
+               + "<P>비용의 성격별 분류 (단위: 백만원)</P><TABLE><TR><TH>구분</TH><TH>당기</TH><TH>전기</TH></TR><TR><TD>감가상각비</TD><TE>300</TE><TE>13,000</TE></TR></TABLE>")
+        self.assertIsNone(VAL.da_from_notes(odd, True))  # 당기·전기가 너무 다르면 버림
+
     def test_no_table(self):
         self.assertIsNone(VAL.da_from_notes(T("5. 재무제표 주석") + "<P>내용 없음</P>", False))
 
@@ -300,7 +312,7 @@ class StfaTest(unittest.TestCase):
         rows = [row("BS", "자산총계", 1000, ord_=1), row("BS", "유동자산", 500, aid="ifrs-full_CurrentAssets", ord_=2),
                 row("BS", "현금및현금성자산", 100, ord_=3), row("BS", "단기금융상품", 40, ord_=4),
                 row("BS", "단기상각후원가금융자산", 30, ord_=5), row("BS", "단기당기손익-공정가치금융자산", 20, ord_=6),
-                row("BS", "기타유동금융자산", 15, ord_=7), row("BS", "단기대여금", 5, ord_=8), row("BS", "매출채권", 90, ord_=9),
+                row("BS", "기타유동금융자산", 15, ord_=7), row("BS", "유동비금융자산", 12, ord_=7), row("BS", "단기대여금", 5, ord_=8), row("BS", "매출채권", 90, ord_=9),
                 row("BS", "비유동자산", 500, aid="ifrs-full_NoncurrentAssets", ord_=10), row("BS", "장기금융상품", 70, ord_=11),
                 row("BS", "자본총계", 600, aid="ifrs-full_Equity", ord_=12)]
         b = VAL.balance(rows, "thstrm_amount", False)

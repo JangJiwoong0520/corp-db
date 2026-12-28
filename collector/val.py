@@ -17,7 +17,7 @@ import re
 
 from parse import EOK, norm, num
 
-VAL_MINOR = 2  # 작은 규칙 수정 — 올리면 다시 받되, 다시 받기 전까지 예전 값을 그대로 둠 (1: 배당 종류 칸·종류주식·순이익 이름·공사채무, 2: 단기 금융자산 stfa·주석 감가상각비, 2026-12-28)
+VAL_MINOR = 3  # 작은 규칙 수정 — 올리면 다시 받되, 다시 받기 전까지 예전 값을 그대로 둠 (1: 배당 종류 칸·종류주식·순이익 이름·공사채무, 2: 단기 금융자산 stfa·주석 감가상각비, 3: 비금융자산·전기 표·칸 검증, 2026-12-28)
 VAL_VERSION = 3  # 2: 비유동부채 차입금·금융부채 합산 표시·주식 수 사업보고서 대체, 3: 비금융부채 제외 (2026-12-17 실제 공시 점검)
 
 
@@ -68,7 +68,7 @@ def _liab_rows(bs: list[dict]) -> list[dict]:
 
 # 단기 금융자산 (현금성자산 제외): 유동자산 부분의 단기금융상품·단기금융자산·단기투자증권·상각후원가·공정가치 금융자산 등 (2026-12-28 사용자 요청)
 STFA_RX = re.compile(r"금융(자산|상품)|투자(자산|증권)|매매증권|상각후원가|공정가치|예금|매도가능|만기보유")
-STFA_NOT = re.compile(r"현금|파생|대여|채권|미수|선급|보증|리스|매출|기타|담보|제한|위험회피|장기|비유동|합계")
+STFA_NOT = re.compile(r"현금|비금융|파생|대여|채권|미수|선급|보증|리스|매출|기타|담보|제한|위험회피|장기|비유동|합계")  # 비금융: '유동비금융자산'(2026-12-28 실제)
 ID_CUR_ASSETS = {"ifrs-full_CurrentAssets"}
 ID_NONCUR_ASSETS = {"ifrs-full_NoncurrentAssets"}
 
@@ -286,8 +286,11 @@ def da_from_notes(doc: str, consolidated: bool) -> dict | None:
         prio = 1 if NOTE_CF.search(ctx) else 2 if NOTE_NATURE.search(ctx) else None
         if prio is None:
             continue
+        tail = re.sub(r"\s+", "", FN.title(pre))[-12:]
         g, head_n = FN.grid(table)
         labels = FN._col_labels(g, head_n)
+        if not any(FN.CURP.search(l) or FN.PRIOR.search(l) for l in labels) and FN.PRIOR.search(tail) and not FN.CURP.search(tail):
+            continue  # 당기·전기를 표 두 개로 나눠 적은 회사의 '전기' 표 (2026-12-28 실제)
         cur_cols, prior_cols = FN._pick_cols(labels, True), FN._pick_cols(labels, False)
         if not cur_cols:  # 기간 머리가 없으면 첫 숫자 칸이 당기
             nums = [i for i in range(1, max((len(r) for r in g), default=0)) if any(i < len(r) and FN._num(r[i]) is not None for r in g[head_n:])]
@@ -309,6 +312,10 @@ def da_from_notes(doc: str, consolidated: bool) -> dict | None:
             items.append([label[:40], abs(cur) * unit / EOK, abs(prior) * unit / EOK if prior is not None else None])
         if not items:
             continue
+        cur_t = sum(x[1] for x in items)
+        prior_t = sum(x[2] for x in items) if all(x[2] is not None for x in items) else None
+        if cur_t <= 0 or (prior_t and not prior_t / 4 <= cur_t <= prior_t * 4):
+            continue  # 당기·전기가 4배 넘게 차이 나면 다른 칸(기능별 일부 등)을 읽은 것으로 보고 버림 (2026-12-28 실제: 성격별 표의 판관비 칸)
         cand = (prio, {"cur": round(sum(x[1] for x in items), 1),
                        "prior": round(sum(x[2] for x in items), 1) if all(x[2] is not None for x in items) else None,
                        "amort": any("무형" in x[0] or "및" in x[0] or ("감가" not in x[0] and "사용권" not in x[0]) for x in items),
