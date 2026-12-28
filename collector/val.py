@@ -17,7 +17,7 @@ import re
 
 from parse import EOK, norm, num
 
-VAL_MINOR = 1  # 작은 규칙 수정 — 올리면 다시 받되, 다시 받기 전까지 예전 값을 그대로 둠 (1: 배당 종류 칸·종류주식·순이익 이름·공사채무, 2026-12-28)
+VAL_MINOR = 2  # 작은 규칙 수정 — 올리면 다시 받되, 다시 받기 전까지 예전 값을 그대로 둠 (1: 배당 종류 칸·종류주식·순이익 이름·공사채무, 2: 단기 금융자산 stfa·주석 감가상각비, 2026-12-28)
 VAL_VERSION = 3  # 2: 비유동부채 차입금·금융부채 합산 표시·주식 수 사업보고서 대체, 3: 비금융부채 제외 (2026-12-17 실제 공시 점검)
 
 
@@ -66,6 +66,23 @@ def _liab_rows(bs: list[dict]) -> list[dict]:
     return bs[:a] + bs[end:]
 
 
+# 단기 금융자산 (현금성자산 제외): 유동자산 부분의 단기금융상품·단기금융자산·단기투자증권·상각후원가·공정가치 금융자산 등 (2026-12-28 사용자 요청)
+STFA_RX = re.compile(r"금융(자산|상품)|투자(자산|증권)|매매증권|상각후원가|공정가치|예금|매도가능|만기보유")
+STFA_NOT = re.compile(r"현금|파생|대여|채권|미수|선급|보증|리스|매출|기타|담보|제한|위험회피|장기|비유동|합계")
+ID_CUR_ASSETS = {"ifrs-full_CurrentAssets"}
+ID_NONCUR_ASSETS = {"ifrs-full_NoncurrentAssets"}
+
+
+def _current_assets(bs: list[dict]) -> list[dict]:
+    """유동자산 행 ~ 비유동자산 행 사이 (유동·비유동 구분이 없는 재무상태표면 빈 목록)"""
+    a = next((i for i, r in enumerate(bs) if _id(r) in ID_CUR_ASSETS or _nm(r) == "유동자산"), None)
+    if a is None:
+        return []
+    b = next((i for i in range(a + 1, len(bs)) if _id(bs[i]) in ID_NONCUR_ASSETS or _nm(bs[i]) == "비유동자산"
+              or _id(bs[i]) in ID_SECTION_END or SECTION_END_RX.search(_nm(bs[i]))), len(bs))
+    return bs[a + 1 : b]
+
+
 def _drop_subtotals(items: list[list]) -> list[list]:
     """'차입금' 같은 소계 행이 구성 행과 함께 있으면 (나머지 합과 같으면) 뺌"""
     if len(items) < 3:
@@ -95,6 +112,9 @@ def balance(rows: list[dict], col: str, consolidated: bool) -> dict:
     out["cash"] = val(r) if r else None
     st = [val(r) for r in bs if _nm(r) == "단기금융상품" and val(r) is not None]
     out["stfi"] = round(sum(st), 1) if st else None
+    fa = [[r.get("account_nm", "").strip(), val(r)] for r in _current_assets(bs) if STFA_RX.search(_nm(r)) and not STFA_NOT.search(_nm(r)) and (val(r) or 0) > 0]
+    out["stfa"] = round(sum(v for _, v in fa), 1) if fa else (0.0 if _current_assets(bs) else None)
+    out["stfa_items"] = fa
     items, lease, lump = [], [], []
     for r in _liab_rows(bs):
         n, v = _nm(r), val(r)
@@ -235,3 +255,67 @@ def dividends(rows: list[dict], year: int) -> dict[int, int | None]:
                 out[y] = 0 if s == "-" else _int(s)
             return out
     return {}
+
+
+# ── 감가상각비: 현금흐름표 본문에 없으면 사업보고서 주석에서 (2026-12-28 사용자 요청) ──
+# 「영업활동에서 창출된 현금」(현금흐름 조정) 표를 먼저, 없으면 「비용의 성격별 분류」 표. 판매비와관리비 표는 일부라서 안 씀.
+NOTE_CF = re.compile(r"현금\s*흐름|영업\s*활동|영업으로부터|창출된\s*현금|조\s*정")
+NOTE_NATURE = re.compile(r"성격별|비용의\s*(분류|성격)|비용\s*분류")
+NOTE_NOT = re.compile(r"판매비|관리비|매출원가|제조원가|유형자산의\s*변동|무형자산의\s*변동|장부금액|취득원가|손상|리스|사용권자산의|투자부동산의|세그먼트|부문|법인세|이연|세무|일시적")
+
+
+def da_from_notes(doc: str, consolidated: bool) -> dict | None:
+    """사업보고서 원문 → {cur, prior(억원), amort, items, src} 또는 None. 연결이면 연결 주석, 개별이면 (별도) 재무제표 주석만."""
+    import fin as FN
+
+    marks = FN.sections(doc)
+    want = "연결" if consolidated else "별도"
+    has_toc = any(md in ("연결", "별도") for _, md, _ in marks)
+    best = None
+    for m in re.finditer(r"(?is)<TABLE[^>]*>.*?</TABLE>", doc):
+        md, sub = FN._mode(marks, m.start())
+        if has_toc and md != want:
+            continue
+        table = m.group(0)
+        if "상각비" not in table:
+            continue
+        pre = doc[max(0, m.start() - 1500):m.start()]
+        ctx = re.sub(r"\s+", " ", f"{sub} {FN.title(pre)}")
+        if NOTE_NOT.search(FN.title(pre)) or NOTE_NOT.search(sub or ""):
+            continue
+        prio = 1 if NOTE_CF.search(ctx) else 2 if NOTE_NATURE.search(ctx) else None
+        if prio is None:
+            continue
+        g, head_n = FN.grid(table)
+        labels = FN._col_labels(g, head_n)
+        cur_cols, prior_cols = FN._pick_cols(labels, True), FN._pick_cols(labels, False)
+        if not cur_cols:  # 기간 머리가 없으면 첫 숫자 칸이 당기
+            nums = [i for i in range(1, max((len(r) for r in g), default=0)) if any(i < len(r) and FN._num(r[i]) is not None for r in g[head_n:])]
+            cur_cols, prior_cols = nums[:1], nums[1:2]
+        unit = FN._unit(pre, FN.text(table))
+        if not cur_cols or not unit:
+            continue
+        items, seen = [], set()
+        for r in g[head_n:]:
+            label = " ".join(dict.fromkeys(c for i, c in enumerate(r) if c and FN._num(c) is None and i not in cur_cols and i not in prior_cols))
+            n = norm(label)
+            if not DA_RX.search(n) or DA_NOT.search(n) or len(n) > 40 or re.search(r"합계|소계|^계$", n):
+                continue
+            pick = lambda cols: next((FN._num(r[i]) for i in cols if i < len(r) and FN._num(r[i]) is not None), None)
+            cur, prior = pick(cur_cols), pick(prior_cols)
+            if cur is None or (n, cur) in seen:
+                continue
+            seen.add((n, cur))
+            items.append([label[:40], abs(cur) * unit / EOK, abs(prior) * unit / EOK if prior is not None else None])
+        if not items:
+            continue
+        cand = (prio, {"cur": round(sum(x[1] for x in items), 1),
+                       "prior": round(sum(x[2] for x in items), 1) if all(x[2] is not None for x in items) else None,
+                       "amort": any("무형" in x[0] or "및" in x[0] or ("감가" not in x[0] and "사용권" not in x[0]) for x in items),
+                       "items": [[x[0], round(x[1], 1)] for x in items],
+                       "src": f"{'연결' if consolidated else '별도'} 주석 「{FN.title(pre)[-40:]}」"})
+        if best is None or cand[0] < best[0]:
+            best = cand
+            if prio == 1:
+                break
+    return best[1] if best else None

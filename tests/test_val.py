@@ -254,3 +254,88 @@ class ValBuildTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+T = lambda t: f'<TITLE ATOC="Y">{t}</TITLE>'
+NOTES_DOC = (
+    T("III. 재무에 관한 사항") + T("3. 연결재무제표 주석") + T("15. 판매비와관리비")
+    + "<P>판매비와관리비의 내역은 다음과 같습니다. (단위: 백만원)</P><TABLE><TR><TH>구분</TH><TH>당기</TH><TH>전기</TH></TR>"
+    + "<TR><TD>감가상각비</TD><TE>1,000</TE><TE>900</TE></TR></TABLE>"  # 판관비 일부 — 쓰면 안 됨
+    + T("25. 법인세비용") + "<P>일시적차이 (단위: 백만원)</P><TABLE><TR><TH>구분</TH><TH>당기</TH></TR><TR><TD>감가상각비</TD><TE>77</TE></TR></TABLE>"
+    + T("33. 현금흐름표")
+    + "<P>(1) 영업활동에서 창출된 현금의 조정 내역은 다음과 같습니다.</P><TABLE><TR><TD COLSPAN=\"3\">(단위: 백만원)</TD></TR>"
+    + "<TR><TH>구 분</TH><TH>당 기</TH><TH>전 기</TH></TR>"
+    + "<TR><TD>감가상각비</TD><TE>12,000</TE><TE>11,000</TE></TR>"
+    + "<TR><TD>무형자산상각비</TD><TE>3,000</TE><TE>2,500</TE></TR>"
+    + "<TR><TD>사용권자산상각비</TD><TE>500</TE><TE>400</TE></TR>"
+    + "<TR><TD>대손상각비</TD><TE>70</TE><TE>60</TE></TR>"
+    + "<TR><TD>유형자산처분손실</TD><TE>9</TE><TE>8</TE></TR></TABLE>"
+    + T("4. 재무제표") + T("5. 재무제표 주석")
+    + "<P>영업활동에서 창출된 현금 (단위: 백만원)</P><TABLE><TR><TH>구분</TH><TH>당기</TH><TH>전기</TH></TR><TR><TD>감가상각비</TD><TE>5,000</TE><TE>4,000</TE></TR></TABLE>"
+)
+NATURE_DOC = (T("5. 재무제표 주석") + T("20. 비용의 성격별 분류")
+              + "<P>비용의 성격별 분류는 다음과 같습니다. (단위: 천원)</P><TABLE><TR><TH>구분</TH><TH>제10(당)기</TH><TH>제9(전)기</TH></TR>"
+              + "<TR><TD>원재료사용</TD><TE>900,000</TE><TE>800,000</TE></TR><TR><TD>감가상각비 및 무형자산상각비</TD><TE>250,000</TE><TE>(200,000)</TE></TR></TABLE>")
+
+
+class NotesDaTest(unittest.TestCase):
+    def test_cash_flow_note_in_consolidated_section(self):
+        d = VAL.da_from_notes(NOTES_DOC, True)
+        self.assertEqual((d["cur"], d["prior"], d["amort"]), (155.0, 139.0, True))  # 12,000+3,000+500 백만원 (대손상각비 제외)
+        self.assertIn("영업활동에서 창출된 현금", d["src"])
+
+    def test_separate_notes_for_separate_statements(self):
+        self.assertEqual(VAL.da_from_notes(NOTES_DOC, False)["cur"], 50.0)
+
+    def test_nature_of_expense_table_and_units(self):
+        d = VAL.da_from_notes(NATURE_DOC, False)
+        self.assertEqual((d["cur"], d["prior"], d["amort"]), (2.5, 2.0, True))  # 250,000천원 = 2.5억
+
+    def test_no_table(self):
+        self.assertIsNone(VAL.da_from_notes(T("5. 재무제표 주석") + "<P>내용 없음</P>", False))
+
+
+class StfaTest(unittest.TestCase):
+    def test_short_term_financial_assets(self):
+        rows = [row("BS", "자산총계", 1000, ord_=1), row("BS", "유동자산", 500, aid="ifrs-full_CurrentAssets", ord_=2),
+                row("BS", "현금및현금성자산", 100, ord_=3), row("BS", "단기금융상품", 40, ord_=4),
+                row("BS", "단기상각후원가금융자산", 30, ord_=5), row("BS", "단기당기손익-공정가치금융자산", 20, ord_=6),
+                row("BS", "기타유동금융자산", 15, ord_=7), row("BS", "단기대여금", 5, ord_=8), row("BS", "매출채권", 90, ord_=9),
+                row("BS", "비유동자산", 500, aid="ifrs-full_NoncurrentAssets", ord_=10), row("BS", "장기금융상품", 70, ord_=11),
+                row("BS", "자본총계", 600, aid="ifrs-full_Equity", ord_=12)]
+        b = VAL.balance(rows, "thstrm_amount", False)
+        self.assertEqual(b["stfa"], 90.0)  # 40 + 30 + 20 (기타·대여금·매출채권·장기 제외)
+        self.assertEqual(len(b["stfa_items"]), 3)
+        flat = [row("BS", "자산총계", 1000, ord_=1), row("BS", "현금및현금성자산", 100, ord_=2), row("BS", "자본총계", 600, ord_=3)]
+        self.assertIsNone(VAL.balance(flat, "thstrm_amount", False)["stfa"])  # 유동·비유동 구분 없음
+
+
+class NotesDaBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        build.DATA = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_annual_without_cash_flow_depreciation_reads_notes(self):
+        class NoCfDart(ValDart):
+            def rows(self, path, **p):
+                out = super().rows(path, **p)
+                return [r for r in out if r.get("sj_div") != "CF"] if path == "fnlttSinglAcntAll.json" else out
+
+            def document_text(self, rc, main_only=False):
+                self.calls += 1
+                self.log.append(("document.xml", rc))
+                return NOTES_DOC
+
+        b = build.Builder(NoCfDart(), None, dt.date(2026, 12, 17))
+        b.cos = {"90000001": {"n": "가상전자", "s": "900001", "acc": "12", "cap": 5000,
+                              "_ar": ["20260310", "사업보고서 (2025.12)", "20260310000001"],
+                              "lr": ["20261114", "분기보고서 (2026.09)", "20261114000001"], "_lrp": [2026, "11014"]}}
+        b.scan_val()
+        ys = b.val["90000001"]["years"]
+        self.assertEqual((ys["2025"]["da"], ys["2024"]["da"], ys["2023"].get("da")), (155.0, 139.0, None))
+        self.assertIn("주석", ys["2025"]["da_src"])
+        self.assertEqual(ys["2025"]["da_rc"], "20260310000001")
+        self.assertIsNone(ys["2025"]["stfa"])  # 이 가상 표엔 '유동자산' 행이 없음 → 단기 금융자산 null

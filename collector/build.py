@@ -777,11 +777,30 @@ class Builder:
                 continue
             rec = {"base": f"{int(base0[:4]) - (year - yy):04d}{base0[4:]}" if base0 else None, "rc": rc,
                    "rp": f"{year} 사업보고서 ({lab})", **b, "ni": ni, "ni_k": nik, **VAL.depreciation(rows, col)}
+            if rec.get("da") is not None:
+                rec["da_src"] = "현금흐름표"
             if yy != year:  # 세부 항목은 그 보고서의 당기만
                 rec.pop("debt_items", None)
                 rec.pop("da_items", None)
+                rec.pop("stfa_items", None)
             out[str(yy)] = rec
         return out
+
+    def val_notes_da(self, c: str, r: dict, v: dict, fs: str) -> None:
+        """현금흐름표 본문에 감가상각비가 없으면 최근 사업보고서 주석에서 (원문 1회)"""
+        y0, y1 = v["years"].get(str(self.fy)), v["years"].get(str(self.fy - 1))
+        dbg = r.get("s") in self.val_debug
+        ar = r.get("_ar")
+        if not y0 or not ar or (y0.get("da") is not None and not dbg):
+            return
+        nd = VAL.da_from_notes(self.d.document_text(ar[2], main_only=True), fs == "CFS")
+        if dbg:
+            log(f"  [점검] {r.get('s')} 주석 감가상각비: 본문 {y0.get('da')} / 주석 {nd}")
+        if not nd or y0.get("da") is not None:
+            return
+        y0.update(da=nd["cur"], da_amort=nd["amort"], da_items=nd["items"], da_src=nd["src"], da_rc=ar[2])
+        if y1 and y1.get("da") is None and nd["prior"] is not None:
+            y1.update(da=nd["prior"], da_amort=nd["amort"], da_src=nd["src"] + " 전기", da_rc=ar[2])
 
     def val_fs_rows(self, c: str, year, code: str, fs: str | None) -> tuple[str | None, list]:
         for f in ([fs] if fs else ["CFS", "OFS"]):
@@ -811,6 +830,7 @@ class Builder:
                 v.update(akey=akey, fs=fs if rows else None, old=None, years={})
                 if rows:
                     v["years"] = self.val_years(rows, self.fy, fs, r)
+                    self.val_notes_da(c, r, v, fs)
                     arows = self.d.rows("alotMatter.json", corp_code=c, bsns_year=self.fy, reprt_code=ANNUAL)
                     if r.get("s") in self.val_debug:
                         log(f"  [점검] {r.get('s')} 배당: " + " | ".join(f"{x.get('se')}:{x.get('stock_knd')}:{x.get('thstrm')}" for x in arows))
@@ -872,9 +892,10 @@ class Builder:
                 "rp": "숫자를 읽은 보고서 (전기·전전기 값은 그 보고서의 비교 표시 금액)",
                 "eq": "지배기업 소유주지분 (eq_k가 '자본총계'면 개별 재무제표 또는 지배·비지배 구분 없는 연결의 자본총계)",
                 "ni": "지배기업 소유주 귀속 당기순이익 (연결인데 비지배지분이 없으면 당기순이익과 같아 지배주주순이익으로 봄. ni_k가 '당기순이익'이면 개별 재무제표, 또는 비지배지분이 있는데 귀속 구분이 없는 연결)",
-                "da": "현금흐름표의 감가상각비(+상각비) 합. da_amort=true면 무형자산상각비 포함. 현금흐름표에 따로 없으면(주석에만) null",
+                "da": "감가상각비(+상각비) 합. da_src='현금흐름표'면 현금흐름표 본문, 아니면 사업보고서 주석(「영업활동에서 창출된 현금」 조정 표, 없으면 「비용의 성격별 분류」 표, da_rc 접수번호). da_amort=true면 무형자산상각비 포함. 둘 다 없으면 null",
                 "debt": "재무상태표 부채 중 차입금·사채 합 (리스부채 제외, debt_items에 계정별). 해당 계정이 없으면 0. 차입금이 '금융부채'에 합쳐 표시된 회사는 null이고 debt_fl에 금융부채 합(기타·파생·리스 제외, 차입금 외 항목이 섞일 수 있음)",
                 "lease": "리스부채", "cash": "현금및현금성자산", "stfi": "단기금융상품 (계정이 따로 없으면 null)",
+                "stfa": "현금성자산 외 단기 금융자산 합: 유동자산 중 단기금융상품·단기금융자산·단기투자증권·상각후원가·공정가치 금융자산·예금 등 (기타·대여·채권·파생 제외, stfa_items에 계정별). 유동·비유동 구분이 없는 재무상태표(금융회사 등)는 null",
                 "dps": "보통주 주당 현금배당금(원), 0은 배당 없음('-')",
                 "q": "사업보고서 이후 최근 분·반기 보고서의 재무상태(기준일 시점)와 지배주주순이익 누적(ni_cum, 전년 같은 기간 ni_cum_prev)",
                 "ttm": "최근 4개 분기 지배주주순이익 = 최근 사업연도 + 분·반기 누적 − 전년 같은 기간 누적 (같은 기준일 때만)",
