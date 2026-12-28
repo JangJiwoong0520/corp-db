@@ -788,7 +788,8 @@ class Builder:
             if rows and self.cos[c].get("s") in self.val_debug:
                 log(f"  [점검] {self.cos[c].get('s')} {year} {code} {f}: " + " | ".join(
                     f"{x.get('sj_div')}{x.get('ord')}:{(x.get('account_id') or '')[-28:]}:{x.get('account_nm')}" for x in rows
-                    if x.get("sj_div") == "BS" or (x.get("sj_div") == "CF" and ("상각" in (x.get("account_nm") or "") or "Depreciation" in (x.get("account_id") or "")))))
+                    if (x.get("sj_div") == "BS" and re.search(r"지배|자본총계|부채총계|자산총계|공사", x.get("account_nm") or ""))
+                    or (x.get("sj_div") in ("IS", "CIS") and re.search(r"지배|귀속|순이익|순손실|순손익|소유주", x.get("account_nm") or ""))))
             if rows:
                 return f, rows
         return fs, []
@@ -805,7 +806,10 @@ class Builder:
                 v.update(akey=akey, fs=fs if rows else None, old=None, years={})
                 if rows:
                     v["years"] = self.val_years(rows, self.fy, fs, r)
-                    dv = VAL.dividends(self.d.rows("alotMatter.json", corp_code=c, bsns_year=self.fy, reprt_code=ANNUAL), self.fy)
+                    arows = self.d.rows("alotMatter.json", corp_code=c, bsns_year=self.fy, reprt_code=ANNUAL)
+                    if r.get("s") in self.val_debug:
+                        log(f"  [점검] {r.get('s')} 배당: " + " | ".join(f"{x.get('se')}:{x.get('stock_knd')}:{x.get('thstrm')}" for x in arows))
+                    dv = VAL.dividends(arows, self.fy)
                     for y, d in dv.items():
                         if str(y) in v["years"]:
                             v["years"][str(y)]["dps"] = d
