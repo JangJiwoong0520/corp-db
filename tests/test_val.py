@@ -145,6 +145,12 @@ class ValDart:
         self.budget = 10**6
         self.log = []
 
+    def document_text(self, rc, main_only=False):
+        from test_biz import BIZ_DOC
+        self.calls += 1
+        self.log.append(("document.xml", rc))
+        return BIZ_DOC
+
     def rows(self, path, **p):
         self.calls += 1
         self.log.append((path, p.get("bsns_year"), p.get("reprt_code"), p.get("fs_div")))
@@ -206,6 +212,12 @@ class ValBuildTest(unittest.TestCase):
         self.assertIn("debt_items", out["90000001"]["years"][0])
         self.assertNotIn("debt_items", out["90000001"]["years"][1])
         self.assertIn("_meta", out)
+        self.assertEqual(b.val["90000001"]["biz"]["p"][0], ["가상 식각장비", 62.5])  # 하는 일
+        self.assertEqual(b.val["90000001"]["biz_rc"], "20260310000001")
+        b.outputs = None
+        import json
+        build.save("biz.json", {"x": 1})
+        self.assertTrue((build.DATA / "biz.json").exists())
 
     def test_new_quarter_only_refetches_quarter(self):
         b = self.builder()

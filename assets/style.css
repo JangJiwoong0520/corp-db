@@ -438,3 +438,11 @@ body.dd-sheet-open::after { content: ""; position: fixed; inset: 0; background: 
 @media (max-width: 760px) { .dd-pop .dd-row small { display: none; } }
 #f-sec-pop { width: 460px; max-height: 72vh; overflow-y: auto; }
 @media (max-width: 760px) { #f-sec-pop { width: auto; max-height: 70vh; } }
+
+/* 하는 일 (사업보고서 발췌) */
+.biz-t { margin: 0; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 10px 10px 0; color: var(--text); font-size: 14px; line-height: 1.65; }
+.biz-ps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.biz-ps .lbl { flex-basis: 100%; font-size: 12px; color: var(--muted); font-weight: 600; }
+.biz-ps .lbl small { color: var(--faint); font-weight: 400; }
+.biz-p { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 10px; font-size: 13px; color: var(--text); }
+.biz-p b { color: var(--accent); font-weight: 700; margin-left: 2px; }

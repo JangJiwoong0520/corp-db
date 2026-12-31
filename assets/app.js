@@ -214,7 +214,10 @@
     const b = e.target.closest("button"); if (!b) return;
     F.market = b.dataset.v; syncChips(); page = 1; renderListed();
   });
-  $("#q").addEventListener("input", (e) => { F.q = e.target.value.trim().toLowerCase(); page = 1; renderListed(); });
+  $("#q").addEventListener("input", (e) => {
+    F.q = e.target.value.trim().toLowerCase(); page = 1; renderListed();
+    if (F.q && !BIZ_DATA) loadBiz().then(() => { if (F.q) renderListed(); });  // 제품·사업 개요로도 찾기 (처음 입력할 때 받음)
+  });
   $("#f-rev").addEventListener("input", (e) => { F.rev = parseFloat(e.target.value); page = 1; renderListed(); });
   $("#f-cash").addEventListener("input", (e) => { F.cash = parseFloat(e.target.value); page = 1; renderListed(); });
   $("#f-cap").addEventListener("input", (e) => { F.cap = parseFloat(e.target.value); page = 1; renderListed(); });
@@ -222,7 +225,7 @@
 
   function filtered() {
     return LISTED.filter((r) => {
-      if (F.q && ![r.n, r.s, r.ind, r.ceo, r.mh, r._sec.join(" ")].some((x) => String(x || "").toLowerCase().includes(F.q))) return false;
+      if (F.q && ![r.n, r.s, r.ind, r.ceo, r.mh, r._sec.join(" "), bizText(r.c)].some((x) => String(x || "").toLowerCase().includes(F.q))) return false;
       if (F.market && r.m !== F.market) return false;
       if (F.regs.size && !F.regs.has(r.reg)) return false;
       if (F.secs.size && !r._sec.some((k) => F.secs.has(k))) return false;
@@ -391,16 +394,32 @@
         ${r.lr ? `<a href="${dartLink(r.lr[2])}" target="_blank" rel="noopener">최근 정기보고서 ↗</a>` : ""}${contactLinks(r)}</div></div>
       <div class="sh-body">
         <div class="sh-kpis">${tile("시가총액", won(r.cap), META.cap_date ? `${date8(META.cap_date)} 종가 기준` : "")}${tile("매출", won(r.rev), esc(r.fyl || (r.fy ? `${r.fy} 사업보고서` : "")))}${tile("영업이익", won(r.op), has(r.opm) ? `이익률 ${fmt(r.opm, 1)}%` : "")}${tile("현금성자산", won(r.cash), "연결 우선")}${tile("최대주주+특관", pct(r.mhr), esc(r.mh || ""))}${tile("부채비율", pct(r.dr, 0), "")}</div>
-        ${sec("01", "기본 정보", kv([["대표", esc(r.ceo)], ["대표 나이", has(r.age) ? `${r.age}세` : ""], ["업종", `${esc(r.ind)}${r.ind_code && !/^업종코드/.test(r.ind || "") ? ` <small>(코드 ${esc(r.ind_code)})</small>` : ""}`], ["업종 묶음", `${esc(r._sec.join(" · "))} <small>표준산업분류 기준 · 참고용</small>`], ["지역", esc(r.reg)], ["상장일", r.lds ? `${r.ld} <small>(코스닥 ${r.lds.K} → 코스피 ${r.lds.Y})</small>` : r.ld || ""], ["설립일", date8(r.est)], ["결산월", r.acc ? `${r.acc}월` : ""], ["감사인", esc(r.aud)], ["감사의견", esc(r.audop)], ...contactKv(r)]))}
-        ${sec("02", `재무 <small>${esc(r.fyl || (r.fy ? r.fy + " 사업보고서" : "자료 없음"))} · 억원</small>`, kv([["매출", fmt(r.rev)], ["영업이익", fmt(r.op)], ["당기순이익", fmt(r.ni)], ["자산총계", fmt(r.ta)], ["부채총계", fmt(r.tl)], ["자본총계", fmt(r.te)], ["부채비율", pct(r.dr, 0)], ["현금성자산", fmt(r.cash)], ["회사채 미상환", fmt(r.bond)]]))}
-        ${sec("03", `주주·자본${r.perl ? ` <small>${esc(r.perl)}</small>` : ""}`, kv([["최대주주", esc(r.mh)], ["최대주주+특관 지분", pct(r.mhr, 2)], ["최대주주 변동", has(r.chg) ? `${r.chg}건 (해당 사업연도)` : ""], ["발행주식수", has(r.sh) ? `${fmt(r.sh)}주` : ""], ["자기주식 비율", pct(r.tsr, 2)], ["현금배당성향", pct(r.pay)]]))}
-        ${sec("04", "임직원", kv([["직원 수", has(r.emp) ? `${fmt(r.emp)}명` : ""], ["1인 평균 급여", has(r.sal) ? `${fmt(r.sal)}백만원` : ""], ["평균 근속", has(r.ten) ? `${fmt(r.ten, 1)}년` : ""]]))}
+        ${sec("01", "하는 일 <small>사업보고서 발췌</small>", `<div id="biz-sec" data-c="${esc(r.c)}"><p class="note">불러오는 중…</p></div>`)}
+        ${sec("02", "기본 정보", kv([["대표", esc(r.ceo)], ["대표 나이", has(r.age) ? `${r.age}세` : ""], ["업종", `${esc(r.ind)}${r.ind_code && !/^업종코드/.test(r.ind || "") ? ` <small>(코드 ${esc(r.ind_code)})</small>` : ""}`], ["업종 묶음", `${esc(r._sec.join(" · "))} <small>표준산업분류 기준 · 참고용</small>`], ["지역", esc(r.reg)], ["상장일", r.lds ? `${r.ld} <small>(코스닥 ${r.lds.K} → 코스피 ${r.lds.Y})</small>` : r.ld || ""], ["설립일", date8(r.est)], ["결산월", r.acc ? `${r.acc}월` : ""], ["감사인", esc(r.aud)], ["감사의견", esc(r.audop)], ...contactKv(r)]))}
+        ${sec("03", `재무 <small>${esc(r.fyl || (r.fy ? r.fy + " 사업보고서" : "자료 없음"))} · 억원</small>`, kv([["매출", fmt(r.rev)], ["영업이익", fmt(r.op)], ["당기순이익", fmt(r.ni)], ["자산총계", fmt(r.ta)], ["부채총계", fmt(r.tl)], ["자본총계", fmt(r.te)], ["부채비율", pct(r.dr, 0)], ["현금성자산", fmt(r.cash)], ["회사채 미상환", fmt(r.bond)]]))}
+        ${sec("04", `주주·자본${r.perl ? ` <small>${esc(r.perl)}</small>` : ""}`, kv([["최대주주", esc(r.mh)], ["최대주주+특관 지분", pct(r.mhr, 2)], ["최대주주 변동", has(r.chg) ? `${r.chg}건 (해당 사업연도)` : ""], ["발행주식수", has(r.sh) ? `${fmt(r.sh)}주` : ""], ["자기주식 비율", pct(r.tsr, 2)], ["현금배당성향", pct(r.pay)]]))}
+        ${sec("05", "임직원", kv([["직원 수", has(r.emp) ? `${fmt(r.emp)}명` : ""], ["1인 평균 급여", has(r.sal) ? `${fmt(r.sal)}백만원` : ""], ["평균 근속", has(r.ten) ? `${fmt(r.ten, 1)}년` : ""]]))}
         ${r.lr ? `<p class="note">최근 정기보고서: ${date8(r.lr[0])} · ${esc(r.lr[1])}</p>` : ""}
-        ${sec("05", "주요사항보고서 <small>최근 3년</small>", ev ? `<div class="panel"><ul class="timeline">${ev}</ul></div>` : '<p class="note">최근 3년 CB·BW·EB·유상증자·자사주 취득 결정 없음</p>')}
-        ${(META.fin_regions || []).includes(r.reg) ? sec("06", "보유 금융상품 <small>공시 주석 · 억원</small>", `<div id="fin-sec" data-c="${esc(r.c)}"><p class="note">불러오는 중…</p></div>`) : ""}
+        ${sec("06", "주요사항보고서 <small>최근 3년</small>", ev ? `<div class="panel"><ul class="timeline">${ev}</ul></div>` : '<p class="note">최근 3년 CB·BW·EB·유상증자·자사주 취득 결정 없음</p>')}
+        ${(META.fin_regions || []).includes(r.reg) ? sec("07", "보유 금융상품 <small>공시 주석 · 억원</small>", `<div id="fin-sec" data-c="${esc(r.c)}"><p class="note">불러오는 중…</p></div>`) : ""}
       </div>`);
     if ($("#fin-sec")) loadFin().then((all) => { const box = $("#fin-sec"); if (box && box.dataset.c === r.c) box.innerHTML = finHtml(r, all[r.c]); });
+    loadBiz().then((all) => { const box = $("#biz-sec"); if (box && box.dataset.c === r.c) box.innerHTML = bizHtml(all[r.c]); });
   }
+
+  // 하는 일: data/biz.json — 사업보고서 「사업의 개요」 문장 발췌·「주요 제품 및 서비스」 매출 비중 (처음 필요할 때 한 번만 받음)
+  let BIZ = null, BIZ_DATA = null;
+  const loadBiz = () => (BIZ ||= fetch("data/biz.json", { cache: "no-cache" }).then((x) => (x.ok ? x.json() : {})).catch(() => ({})).then((d) => (BIZ_DATA = d)));
+  function bizHtml(b) {
+    if (!b) return '<p class="note">아직 읽지 않았습니다. 매일 수집 때 사업보고서를 차례로 읽습니다.</p>';
+    const link = b.rc ? ` · <a href="${dartLink(b.rc)}" target="_blank" rel="noopener">원문 ↗</a>` : "";
+    if (!b.t && !(b.p && b.p.length)) return `<p class="note">사업보고서에서 「사업의 개요」를 찾지 못했습니다${link}</p>`;
+    const prods = (b.p || []).map(([n, v]) => `<span class="biz-p">${esc(n)} <b>${fmt(v, 1)}%</b></span>`).join("");
+    return (b.t ? `<blockquote class="biz-t">${esc(b.t)}</blockquote>` : "") +
+      (prods ? `<div class="biz-ps"><span class="lbl">주요 제품·서비스 <small>매출 비중</small></span>${prods}</div>` : "") +
+      `<p class="note">${esc(b.rp || "사업보고서")}의 「사업의 개요」·「주요 제품 및 서비스」에서 공시 문장을 그대로 옮겼습니다(요약·해석 아님)${link}</p>`;
+  }
+  const bizText = (c) => { const b = BIZ_DATA && BIZ_DATA[c]; return b ? `${b.t || ""} ${(b.p || []).map((x) => x[0]).join(" ")}` : ""; };
 
   // 보유 금융상품: data/fin.json (회사별 보고서 목록) — 처음 열 때 한 번만 받음
   let FIN = null;

@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 import fin as FN
+import biz as BZ
 import val as VAL
 import parse as P
 from corpinfo import CorpInfo, CorpInfoError
@@ -715,6 +716,9 @@ class Builder:
             return False
         if v.get("v") != VAL.VAL_VERSION or v.get("m") != VAL.VAL_MINOR or v.get("akey") != self.val_akey(r) or (v.get("fs") and v.get("old") != self.fy):
             return True
+        ar = r.get("_ar")
+        if ar and (v.get("biz_rc") != ar[2] or v.get("biz_v") != BZ.BIZ_VERSION):  # 하는 일(사업의 개요) 아직 안 읽음
+            return True
         q = self.val_qrep(r)
         return (q[2] if q else None) != v.get("q_rc") or (r.get("lr") or [None, None, None])[2] != v.get("sh_rc")
 
@@ -786,21 +790,32 @@ class Builder:
             out[str(yy)] = rec
         return out
 
-    def val_notes_da(self, c: str, r: dict, v: dict, fs: str) -> None:
-        """현금흐름표 본문에 감가상각비가 없으면 최근 사업보고서 주석에서 (원문 1회)"""
-        y0, y1 = v["years"].get(str(self.fy)), v["years"].get(str(self.fy - 1))
-        dbg = r.get("s") in self.val_debug
+    def val_doc(self, c: str, r: dict, v: dict, da_needed: bool) -> None:
+        """최근 사업보고서 원문(본문)을 한 번 읽어: 현금흐름표에 없던 감가상각비(주석) + 하는 일(사업의 개요·주요 제품)"""
         ar = r.get("_ar")
-        if not y0 or not ar or (y0.get("da") is not None and not dbg):
+        if not ar:
             return
-        nd = VAL.da_from_notes(self.d.document_text(ar[2], main_only=True), fs == "CFS")
-        if dbg:
-            log(f"  [점검] {r.get('s')} 주석 감가상각비: 본문 {y0.get('da')} / 주석 {nd}")
-        if not nd or y0.get("da") is not None:
+        dbg = r.get("s") in self.val_debug
+        y0, y1 = (v.get("years") or {}).get(str(self.fy)), (v.get("years") or {}).get(str(self.fy - 1))
+        need_da = bool(da_needed and y0 and (y0.get("da") is None or dbg))
+        need_biz = v.get("biz_rc") != ar[2] or v.get("biz_v") != BZ.BIZ_VERSION or dbg
+        if not (need_da or need_biz):
             return
-        y0.update(da=nd["cur"], da_amort=nd["amort"], da_items=nd["items"], da_src=nd["src"], da_rc=ar[2])
-        if y1 and y1.get("da") is None and nd["prior"] is not None:
-            y1.update(da=nd["prior"], da_amort=nd["amort"], da_src=nd["src"] + " 전기", da_rc=ar[2])
+        doc = self.d.document_text(ar[2], main_only=True)
+        if need_da:
+            nd = VAL.da_from_notes(doc, v.get("fs") == "CFS")
+            if dbg:
+                log(f"  [점검] {r.get('s')} 주석 감가상각비: 본문 {y0.get('da')} / 주석 {nd}")
+            if nd and y0.get("da") is None:
+                y0.update(da=nd["cur"], da_amort=nd["amort"], da_items=nd["items"], da_src=nd["src"], da_rc=ar[2])
+                if y1 and y1.get("da") is None and nd["prior"] is not None:
+                    y1.update(da=nd["prior"], da_amort=nd["amort"], da_src=nd["src"] + " 전기", da_rc=ar[2])
+        if need_biz:
+            b = BZ.business(doc) if doc else None
+            if dbg:
+                log(f"  [점검] {r.get('s')} 하는 일: {b}")
+            v["biz"] = b
+            v.update(biz_rc=ar[2], biz_rp=ar[1], biz_v=BZ.BIZ_VERSION)
 
     def val_fs_rows(self, c: str, year, code: str, fs: str | None) -> tuple[str | None, list]:
         for f in ([fs] if fs else ["CFS", "OFS"]):
@@ -823,6 +838,7 @@ class Builder:
         if v.get("m") != VAL.VAL_MINOR:  # 규칙이 조금 바뀜: 처음부터 다시 받음 (끝까지 받기 전에는 예전 값 유지)
             for k in ("akey", "old", "q_rc", "sh_rc"):
                 v.pop(k, None)
+        da_needed = False
         try:
             akey = self.val_akey(r)
             if v.get("akey") != akey:  # 새 사업보고서(또는 정정): 당기·전기·전전기
@@ -830,7 +846,7 @@ class Builder:
                 v.update(akey=akey, fs=fs if rows else None, old=None, years={})
                 if rows:
                     v["years"] = self.val_years(rows, self.fy, fs, r)
-                    self.val_notes_da(c, r, v, fs)
+                    da_needed = True
                     arows = self.d.rows("alotMatter.json", corp_code=c, bsns_year=self.fy, reprt_code=ANNUAL)
                     if r.get("s") in self.val_debug:
                         log(f"  [점검] {r.get('s')} 배당: " + " | ".join(f"{x.get('se')}:{x.get('stock_knd')}:{x.get('thstrm')}" for x in arows))
@@ -874,6 +890,7 @@ class Builder:
                     src = r["_ar"]
                 v["sh"] = {**sh, "rc": src[2], "rp": src[1]} if sh.get("common") else None
                 v["sh_rc"] = lr[2]
+            self.val_doc(c, r, v, da_needed)
             v.pop("err", None)
             v["m"] = VAL.VAL_MINOR
             self.val[c] = v
@@ -961,6 +978,8 @@ class Builder:
         save("listed.json", rows)
         save("fin.json", fin_out)
         save("val.json", self.val_output())
+        save("biz.json", {c: {k: x for k, x in {**(v.get("biz") or {}), "rc": v.get("biz_rc"), "rp": v.get("biz_rp")}.items() if x}
+                          for c, v in self.val.items() if v.get("biz_rc") and c in self.cos and not self.cos[c].get("_gone")})
 
         ipo_rows = []
         for c, r in self.ipo.items():
