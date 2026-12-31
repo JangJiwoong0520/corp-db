@@ -30,12 +30,17 @@ def _sections(doc: str) -> list[tuple[int, int, str]]:
     return out
 
 
+HEAD_RX = re.compile(r"^(?:사업의\s*(?:개요|내용)(?:\s*\(요약\))?\s*|\(\d+\)\s*|[가-힣]{2,6}\s*개요\s*(?=당사|회사|연결|동사)|\[[^\]]{1,20}\]\s*)+")
+IMG_RX = re.compile(r"\S+\.(?:jpe?g|png|gif|bmp)\b(?:\s+[^\s.]+_\d{4}[.\d]*)?", re.I)
+
+
 def _sentences(t: str) -> list[str]:
-    t = re.sub(r"\s+", " ", t).strip()
+    t = IMG_RX.sub(" ", re.sub(r"\s+", " ", t)).strip()
     parts = re.split(r"(?<=[다음함됨임])\.\s+|(?<=니다)\.(?=\S)", t)
     out = []
     for p in parts:
         p = re.sub(r"^(?:[가-하]\.|\(\d+\)|\d+\)|[①-⑳]|[-·•▶■□○●]|\d+\.)\s*", "", p.strip())
+        p = HEAD_RX.sub("", p).strip()
         if 15 <= len(p) <= 260:
             out.append(p if p.endswith(".") else p + ".")
     return out
@@ -43,6 +48,7 @@ def _sentences(t: str) -> list[str]:
 
 def overview(seg: str) -> str | None:
     """「사업의 개요」 본문에서 회사가 하는 일을 말하는 문장 2~3개 (표·안내 문구 빼고). 공시 문장 그대로."""
+    seg = re.sub(r"(?is)<IMG[^>]*>.*?</IMG>|<IMAGE[^>]*>.*?</IMAGE>|<IMG-CAPTION[^>]*>.*?</IMG-CAPTION>", " ", seg)  # 그림·그림 설명
     body = FN.text(re.sub(r"(?is)<TABLE[^>]*>.*?</TABLE>", " ", seg))
     sents = [s for s in _sentences(body) if not SKIP_SENT.search(s)]
     pick = [s for s in sents if SUBJECT.search(s) and VERB.search(s)]
@@ -88,13 +94,15 @@ def products(seg: str) -> list[list]:
                     break
             if re.search(r"합\s*계|소\s*계|총\s*계", " ".join(r)) or nm in ("-", "—", "–"):  # 합계 줄은 이름 칸이 '-'일 때가 많음
                 continue
-            if not nm or v is None or ROW_SKIP.search(nm) or FN._num(nm) is not None or not 0 < v <= 100 or len(nm) > 40:
+            if len(nm) > 40:  # 'TV, 모니터, 냉장고, 세탁기, … 등'처럼 긴 품목 목록은 앞부분만
+                nm = nm[:38].rstrip(" ,·") + "…"
+            if not nm or v is None or ROW_SKIP.search(nm) or FN._num(nm) is not None or not 0 < v <= 100:
                 continue
             if nm in seen:
                 continue
             seen.add(nm)
             rows.append([nm, round(v, 1)])
-        if rows and sum(v for _, v in rows) <= 130:
+        if rows and 20 <= sum(v for _, v in rows) <= 130:  # 합이 너무 작으면 다른 표(자회사 목록 등)를 읽은 것
             return sorted(rows, key=lambda x: -x[1])[:5]
     return []
 

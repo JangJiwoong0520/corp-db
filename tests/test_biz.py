@@ -46,6 +46,22 @@ class BizTest(unittest.TestCase):
         b = BZ.business(doc)
         self.assertEqual(b, {"t": "당사는 가상 지주회사로서 자회사 관리 사업을 영위합니다."})
 
+    def test_cleanup_images_headings_long_names_and_small_totals(self):
+        doc = (T("II. 사업의 내용") + T("1. 사업의 개요")
+               + "<P>사업의 개요 (1) 기업 개요당사는 가상 의약품을 수입·유통하는 사업을 영위하여 왔습니다.</P>"
+               + "<P>가상조직도_2025.12.31.jpg 가상조직도_2025.12.31 당사의 자회사들은 가상 소재 사업을 영위합니다.</P>"
+               + T("2. 주요 제품 및 서비스")
+               + "<TABLE><TR><TH>부문</TH><TH>주요 제품</TH><TH>비율</TH></TR>"
+               + "<TR><TD>가전</TD><TD>가상TV, 가상모니터, 가상냉장고, 가상세탁기, 가상에어컨, 가상스마트폰, 가상PC 등</TD><TD>60.0</TD></TR>"
+               + "<TR><TD>부품</TD><TD>가상칩</TD><TD>40.0</TD></TR></TABLE>")
+        b = BZ.business(doc)
+        self.assertTrue(b["t"].startswith("당사는 가상 의약품을"))
+        self.assertNotIn(".jpg", b["t"])
+        self.assertIn("당사의 자회사들은 가상 소재", b["t"])
+        self.assertTrue(b["p"][0][0].endswith("…") and len(b["p"][0][0]) <= 40)
+        small = (T("2. 주요 제품 및 서비스") + "<TABLE><TR><TH>구분</TH><TH>비율</TH></TR><TR><TD>지주회사</TD><TD>0.8</TD></TR></TABLE>")
+        self.assertIsNone(BZ.business(small))  # 합 0.8% — 다른 표로 보고 버림
+
     def test_nothing_found(self):
         self.assertIsNone(BZ.business(T("I. 회사의 개요") + "<P>내용</P>"))
 
